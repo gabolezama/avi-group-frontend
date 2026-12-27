@@ -1,206 +1,313 @@
-import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import {
+  Badge,
   Box,
+  Button,
   Flex,
   Grid,
   Heading,
-  Text,
-  Button,
   HStack,
+  Icon,
+  Spinner,
   Table,
-  Badge,
+  Text,
 } from '@chakra-ui/react';
 import {
+  FiArrowRight,
   FiArrowUpRight,
   FiPlus,
+  FiRefreshCw,
   FiUpload,
-  FiArrowRight,
 } from 'react-icons/fi';
 import { HiSparkles } from 'react-icons/hi2';
+import { useAuth } from '../../context/authContext';
+import { inventarioApi } from '../../services/api';
 
-const RECENT_CHANGES = [
-  {
-    id: '1',
-    product: 'Acetaminofén 500mg',
-    update: 'Precio actualizado',
-    updateColor: 'gray.500',
-    date: 'Hace 2h',
-  },
-  {
-    id: '2',
-    product: 'Loratadina 10mg',
-    update: 'Disponible',
-    updateColor: 'gray.500',
-    date: 'Hace 2h',
-  },
-  {
-    id: '3',
-    product: 'Amoxicilina 500mg',
-    update: 'Agotado',
-    updateColor: 'red.500',
-    date: 'Hace 3h',
-  },
-  {
-    id: '4',
-    product: 'Ibuprofeno 400mg',
-    update: 'Producto agregado',
-    updateColor: 'gray.500',
-    date: 'Hace 4h',
-  },
-];
+function formatRelativeDate(isoDate) {
+  if (!isoDate) return 'Sin registros';
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return 'Sin registros';
+
+  const diffMs = Date.now() - parsed.getTime();
+  const diffMins = Math.floor(diffMs / 60_000);
+  if (diffMins < 1) return 'Hace un momento';
+  if (diffMins < 60) return `Hace ${diffMins} min`;
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) return `Hace ${diffHours}h`;
+  return parsed.toLocaleDateString('es-VE', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+const EMPTY_RESUMEN = {
+  total: 0,
+  disponibles: 0,
+  agotados: 0,
+  ultima_actualizacion: null,
+};
 
 export const MainView = () => {
-  const navigate = useNavigate();
+  const { farmacia, user, activeSucursal } = useAuth();
+  const idSucursal = activeSucursal?.id_sucursal ?? null;
+  const isSucursalActive = Boolean(activeSucursal?.activo);
+
+  const [reloadTick, setReloadTick] = useState(0);
+  const fetchKey = idSucursal && isSucursalActive ? `${idSucursal}:${reloadTick}` : null;
+
+  const [metricsState, setMetricsState] = useState({
+    key: null,
+    resumen: EMPTY_RESUMEN,
+    items: [],
+    error: '',
+  });
+
+  const establishmentName = farmacia?.nombre || user?.nombre || 'tu establecimiento';
+  const branchLabel = activeSucursal?.nombre_sucursal || establishmentName;
+
+  useEffect(() => {
+    if (!fetchKey || !idSucursal) {
+      return undefined;
+    }
+
+    const controller = new AbortController();
+
+    (async () => {
+      try {
+        const data = await inventarioApi.listBySucursal(
+          idSucursal,
+          { page: 1, limit: 5, sort: 'recent' },
+          { signal: controller.signal }
+        );
+        if (controller.signal.aborted) return;
+        setMetricsState({
+          key: fetchKey,
+          resumen: data?.resumen || EMPTY_RESUMEN,
+          items: Array.isArray(data?.inventario) ? data.inventario : [],
+          error: '',
+        });
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        setMetricsState({
+          key: fetchKey,
+          resumen: EMPTY_RESUMEN,
+          items: [],
+          error: err?.message || 'No se pudieron cargar las métricas del inventario.',
+        });
+      }
+    })();
+
+    return () => controller.abort();
+  }, [fetchKey, idSucursal]);
+
+  const isLoading = Boolean(fetchKey && metricsState.key !== fetchKey);
+  const resumen = fetchKey && metricsState.key === fetchKey ? metricsState.resumen : EMPTY_RESUMEN;
+  const recentItems = fetchKey && metricsState.key === fetchKey ? metricsState.items : [];
+  const errorMessage = fetchKey && metricsState.key === fetchKey ? metricsState.error : '';
+
+  const activePct =
+    resumen.total > 0 ? Math.round((resumen.disponibles / resumen.total) * 100) : 0;
 
   return (
     <Box>
       {/* HEADER */}
-      <Flex
-        justify="space-between"
-        align="flex-start"
-        wrap="wrap"
-        gap={4}
-        mb={6}
-      >
+      <Flex justify="space-between" align="flex-start" wrap="wrap" gap={4} mb={6}>
         <Box>
-          <Heading size="lg" color="gray.900" mb={1}>
+          <Heading as="h1" size="lg" color="gray.900" mb={1}>
             Mi Panel Principal
           </Heading>
           <Text fontSize="sm" color="gray.500">
-            Todo lo que necesitas para operar Farmacia Central, en un solo lugar.
+            Resumen operativo de {establishmentName}
+            {activeSucursal ? ` · ${activeSucursal.nombre_sucursal}` : ''}.
           </Text>
         </Box>
 
-        <HStack gap={3}>
-          <HStack
-            bg="#EBF4FF"
-            color="#1B75E8"
-            px={3}
-            py={1.5}
-            borderRadius="full"
-            fontSize="xs"
-            fontWeight="600"
-            gap={1.5}
-          >
-            <Box w="6px" h="6px" borderRadius="full" bg="#1B75E8" />
-            <Text>Mi espacio privado</Text>
-          </HStack>
-
-          <Button
-            bg="#1B75E8"
-            color="white"
-            _hover={{ bg: '#1560C4' }}
-            size="sm"
-            h="36px"
-            px={4}
-            borderRadius="lg"
-            fontWeight="600"
-          >
-            Ver analítica <FiArrowRight />
-          </Button>
+        <HStack
+          bg="brand.subtle"
+          color="brand.solid"
+          px={3}
+          py={1.5}
+          borderRadius="full"
+          fontSize="xs"
+          fontWeight="600"
+          gap={1.5}
+        >
+          <Box w="6px" h="6px" borderRadius="full" bg="brand.solid" />
+          <Text>Mi espacio privado</Text>
         </HStack>
       </Flex>
 
-      {/* 3 KPI CARDS */}
-      <Grid
-        templateColumns={{ base: '1fr', md: 'repeat(3, 1fr)' }}
-        gap={5}
-        mb={5}
-      >
-        {/* KPI 1 */}
+      {(!idSucursal || !isSucursalActive) && (
         <Box
+          role="alert"
+          bg="status.warningBg"
+          border="1px solid"
+          borderColor="status.warningBorder"
+          borderRadius="xl"
+          p={4}
+          mb={5}
+        >
+          <Text fontSize="sm" fontWeight="600" color="status.warningFg">
+            {!idSucursal
+              ? 'Tu cuenta aún no tiene una sucursal asociada.'
+              : `La sucursal ${activeSucursal.nombre_sucursal} está cerrada; ábrela desde la barra superior para consultar y gestionar su inventario.`}
+          </Text>
+        </Box>
+      )}
+
+      {errorMessage && (
+        <Flex
+          role="alert"
+          bg="status.dangerBg"
+          border="1px solid"
+          borderColor="status.dangerBorder"
+          borderRadius="xl"
+          px={5}
+          py={3.5}
+          mb={5}
+          align="center"
+          justify="space-between"
+          gap={4}
+          wrap="wrap"
+        >
+          <Text fontSize="sm" color="status.dangerFg">
+            {errorMessage}
+          </Text>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            borderColor="status.dangerBorder"
+            color="status.dangerFg"
+            onClick={() => setReloadTick((t) => t + 1)}
+          >
+            <FiRefreshCw />
+            Reintentar
+          </Button>
+        </Flex>
+      )}
+
+      {/* 3 KPI CARDS (semánticas con <Link> para teclado y lectores de pantalla) */}
+      <Grid templateColumns={{ base: '1fr', md: 'repeat(3, 1fr)' }} gap={5} mb={5}>
+        <Box
+          as={Link}
+          to="/stock"
+          display="block"
+          textDecoration="none"
           bg="white"
           p={5}
           borderRadius="xl"
           border="1px solid"
           borderColor="gray.200"
-          cursor="pointer"
           _hover={{ borderColor: 'blue.300' }}
-          onClick={() => navigate('/stock')}
+          _focusVisible={{ outline: '2px solid', outlineColor: 'brand.solid', outlineOffset: '2px' }}
         >
           <Text fontSize="xs" fontWeight="500" color="gray.500" mb={2}>
-            Mis Productos Activos
+            Productos Disponibles
           </Text>
           <Flex justify="space-between" align="center" mb={3}>
-            <Heading size="xl" color="gray.900" fontWeight="700">
-              1,240
-            </Heading>
-            <FiArrowUpRight color="#1B75E8" size={18} />
+            <Text fontSize="2xl" color="gray.900" fontWeight="700" lineHeight="1.2">
+              {isLoading ? '—' : resumen.disponibles.toLocaleString('es-VE')}
+            </Text>
+            <Icon color="brand.solid" boxSize="18px" aria-hidden="true">
+              <FiArrowUpRight />
+            </Icon>
           </Flex>
-          <Text fontSize="xs" fontWeight="600" color="#1B75E8">
-            +24 productos esta semana
+          <Text fontSize="xs" fontWeight="600" color="brand.solid">
+            {isLoading
+              ? 'Consultando inventario...'
+              : `${resumen.total.toLocaleString('es-VE')} productos en catálogo`}
           </Text>
         </Box>
 
-        {/* KPI 2 */}
         <Box
+          as={Link}
+          to="/stock"
+          display="block"
+          textDecoration="none"
           bg="white"
           p={5}
           borderRadius="xl"
           border="1px solid"
           borderColor="gray.200"
-          cursor="pointer"
+          _hover={{ borderColor: 'orange.300' }}
+          _focusVisible={{ outline: '2px solid', outlineColor: 'brand.solid', outlineOffset: '2px' }}
+        >
+          <Text fontSize="xs" fontWeight="500" color="gray.500" mb={2}>
+            Productos Agotados
+          </Text>
+          <Flex justify="space-between" align="center" mb={3}>
+            <Text fontSize="2xl" color="gray.900" fontWeight="700" lineHeight="1.2">
+              {isLoading ? '—' : resumen.agotados.toLocaleString('es-VE')}
+            </Text>
+            <Icon
+              color={resumen.agotados > 0 ? 'status.warningAccent' : 'brand.accent'}
+              boxSize="18px"
+              aria-hidden="true"
+            >
+              <FiArrowUpRight />
+            </Icon>
+          </Flex>
+          <Text
+            fontSize="xs"
+            fontWeight="600"
+            color={resumen.agotados > 0 ? 'status.warningAccent' : 'brand.accent'}
+          >
+            {isLoading
+              ? 'Calculando...'
+              : resumen.agotados > 0
+                ? 'Requieren reposición de stock'
+                : 'Todo tu catálogo tiene disponibilidad'}
+          </Text>
+        </Box>
+
+        <Box
+          as={Link}
+          to="/stock"
+          display="block"
+          textDecoration="none"
+          bg="white"
+          p={5}
+          borderRadius="xl"
+          border="1px solid"
+          borderColor="gray.200"
           _hover={{ borderColor: 'green.300' }}
-          onClick={() => navigate('/stock')}
+          _focusVisible={{ outline: '2px solid', outlineColor: 'brand.solid', outlineOffset: '2px' }}
         >
           <Text fontSize="xs" fontWeight="500" color="gray.500" mb={2}>
             Última Actualización de Mi Stock
           </Text>
           <Flex justify="space-between" align="center" mb={3}>
-            <Heading size="xl" color="gray.900" fontWeight="700">
-              Hace 2h
-            </Heading>
-            <FiArrowUpRight color="#2DB83D" size={18} />
+            <Text fontSize="2xl" color="gray.900" fontWeight="700" lineHeight="1.2">
+              {isLoading ? '—' : formatRelativeDate(resumen.ultima_actualizacion)}
+            </Text>
+            <Icon color="brand.accent" boxSize="18px" aria-hidden="true">
+              <FiArrowUpRight />
+            </Icon>
           </Flex>
-          <Text fontSize="xs" fontWeight="600" color="#2DB83D">
-            Inventario sincronizado
-          </Text>
-        </Box>
-
-        {/* KPI 3 */}
-        <Box
-          bg="white"
-          p={5}
-          borderRadius="xl"
-          border="1px solid"
-          borderColor="gray.200"
-          cursor="pointer"
-          _hover={{ borderColor: 'blue.300' }}
-          onClick={() => navigate('/messages')}
-        >
-          <Text fontSize="xs" fontWeight="500" color="gray.500" mb={2}>
-            Consultas de Pacientes Hoy
-          </Text>
-          <Flex justify="space-between" align="center" mb={3}>
-            <Heading size="xl" color="gray.900" fontWeight="700">
-              18
-            </Heading>
-            <FiArrowUpRight color="#1B75E8" size={18} />
-          </Flex>
-          <Text fontSize="xs" fontWeight="600" color="#1B75E8">
-            14 resueltas por AVI Bot
+          <Text fontSize="xs" fontWeight="600" color="brand.accent">
+            {resumen.ultima_actualizacion ? 'Inventario sincronizado' : 'Aún sin carga de stock'}
           </Text>
         </Box>
       </Grid>
 
-      {/* ACCIONES RÁPIDAS */}
-      <Grid
-        templateColumns={{ base: '1fr', md: 'repeat(2, 1fr)' }}
-        gap={5}
-        mb={6}
-      >
+      {/* ACCIONES RÁPIDAS (?mode=single | ?mode=bulk) */}
+      <Grid templateColumns={{ base: '1fr', md: 'repeat(2, 1fr)' }} gap={5} mb={6}>
         <Flex
-          bg="#F3F8FF"
+          as={Link}
+          to="/load-stock?mode=single"
+          textDecoration="none"
+          bg="brand.surface"
           border="1px solid"
-          borderColor="#DCEBFE"
+          borderColor="brand.border"
           borderRadius="xl"
           p={4}
           align="center"
           justify="space-between"
-          cursor="pointer"
-          _hover={{ bg: '#EAF2FF' }}
-          onClick={() => navigate('/load-stock')}
+          _hover={{ bg: 'brand.subtleHover' }}
+          _focusVisible={{ outline: '2px solid', outlineColor: 'brand.solid', outlineOffset: '2px' }}
         >
           <HStack gap={4}>
             <Flex
@@ -208,38 +315,42 @@ export const MainView = () => {
               h="42px"
               borderRadius="lg"
               bg="white"
-              color="#1B75E8"
+              color="brand.solid"
               align="center"
               justify="center"
               border="1px solid"
-              borderColor="#DCEBFE"
+              borderColor="brand.border"
               flexShrink={0}
             >
-              <FiPlus size={18} />
+              <FiPlus size={18} aria-hidden="true" />
             </Flex>
             <Box>
-              <Text fontWeight="700" fontSize="sm" color="#1B75E8">
+              <Text fontWeight="700" fontSize="sm" color="brand.solid">
                 + Agregar Producto Uno a Uno
               </Text>
               <Text fontSize="xs" color="gray.500">
-                Registra un producto en pocos pasos.
+                Registra o actualiza un medicamento individualmente.
               </Text>
             </Box>
           </HStack>
-          <FiArrowRight color="#1B75E8" size={18} />
+          <Icon color="brand.solid" boxSize="18px" aria-hidden="true">
+            <FiArrowRight />
+          </Icon>
         </Flex>
 
         <Flex
-          bg="#F3F8FF"
+          as={Link}
+          to="/load-stock?mode=bulk"
+          textDecoration="none"
+          bg="brand.surface"
           border="1px solid"
-          borderColor="#DCEBFE"
+          borderColor="brand.border"
           borderRadius="xl"
           p={4}
           align="center"
           justify="space-between"
-          cursor="pointer"
-          _hover={{ bg: '#EAF2FF' }}
-          onClick={() => navigate('/load-stock')}
+          _hover={{ bg: 'brand.subtleHover' }}
+          _focusVisible={{ outline: '2px solid', outlineColor: 'brand.solid', outlineOffset: '2px' }}
         >
           <HStack gap={4}>
             <Flex
@@ -247,35 +358,32 @@ export const MainView = () => {
               h="42px"
               borderRadius="lg"
               bg="white"
-              color="#1B75E8"
+              color="brand.solid"
               align="center"
               justify="center"
               border="1px solid"
-              borderColor="#DCEBFE"
+              borderColor="brand.border"
               flexShrink={0}
             >
-              <FiUpload size={18} />
+              <FiUpload size={18} aria-hidden="true" />
             </Flex>
             <Box>
-              <Text fontWeight="700" fontSize="sm" color="#1B75E8">
-                Subir Mi Excel .xlsx/.csv
+              <Text fontWeight="700" fontSize="sm" color="brand.solid">
+                Subir Inventario CSV (.csv)
               </Text>
               <Text fontSize="xs" color="gray.500">
-                Actualiza todo tu inventario de una vez.
+                Actualiza hasta 500 productos en una sola carga segura.
               </Text>
             </Box>
           </HStack>
-          <FiArrowRight color="#1B75E8" size={18} />
+          <Icon color="brand.solid" boxSize="18px" aria-hidden="true">
+            <FiArrowRight />
+          </Icon>
         </Flex>
       </Grid>
 
-      {/* ACTIVIDAD RECIENTE + CARD AVI BOT */}
-      <Grid
-        templateColumns={{ base: '1fr', lg: '1.75fr 1fr' }}
-        gap={5}
-        alignItems="start"
-      >
-        {/* ÚLTIMOS CAMBIOS */}
+      {/* ACTIVIDAD RECIENTE + SALUD DE DISPONIBILIDAD */}
+      <Grid templateColumns={{ base: '1fr', lg: '1.75fr 1fr' }} gap={5} alignItems="start">
         <Box
           bg="white"
           borderRadius="xl"
@@ -292,81 +400,126 @@ export const MainView = () => {
             borderColor="gray.100"
           >
             <Box>
-              <Text fontWeight="700" fontSize="md" color="gray.800">
+              <Heading as="h2" fontWeight="700" fontSize="md" color="gray.800">
                 Últimos cambios en mi inventario
-              </Text>
+              </Heading>
               <Text fontSize="xs" color="gray.500">
-                Actividad reciente de Farmacia Central
+                Actividad reciente de {branchLabel}
               </Text>
             </Box>
 
             <Button
+              as={Link}
+              to="/stock"
               variant="ghost"
               size="xs"
-              color="#1B75E8"
+              color="brand.solid"
               fontWeight="600"
-              onClick={() => navigate('/stock')}
             >
               Ver mi stock <FiArrowRight />
             </Button>
           </Flex>
 
-          <Table.ScrollArea>
-            <Table.Root size="sm">
-              <Table.Header>
-                <Table.Row bg="#F8FAFC">
-                  <Table.ColumnHeader color="gray.400" fontSize="xs" py={3}>
-                    PRODUCTO
-                  </Table.ColumnHeader>
-                  <Table.ColumnHeader color="gray.400" fontSize="xs" py={3}>
-                    ACTUALIZACIÓN
-                  </Table.ColumnHeader>
-                  <Table.ColumnHeader color="gray.400" fontSize="xs" py={3}>
-                    FECHA
-                  </Table.ColumnHeader>
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
-                {RECENT_CHANGES.map((item) => (
-                  <Table.Row key={item.id}>
-                    <Table.Cell py={3.5} fontWeight="600" fontSize="sm" color="gray.800">
-                      {item.product}
-                    </Table.Cell>
-                    <Table.Cell py={3.5} fontSize="xs" fontWeight="500" color={item.updateColor}>
-                      {item.update}
-                    </Table.Cell>
-                    <Table.Cell py={3.5} fontSize="xs" color="gray.500">
-                      {item.date}
-                    </Table.Cell>
+          {isLoading ? (
+            <Flex py={10} justify="center" align="center" gap={3}>
+              <Spinner size="sm" color="brand.solid" />
+              <Text fontSize="sm" color="gray.500">
+                Cargando actividad reciente...
+              </Text>
+            </Flex>
+          ) : recentItems.length === 0 ? (
+            <Box px={6} py={8} textAlign="center">
+              <Text fontSize="sm" color="gray.500" mb={3}>
+                Aún no hay productos registrados en esta sucursal.
+              </Text>
+              <Button
+                as={Link}
+                to="/load-stock?mode=bulk"
+                size="xs"
+                bg="brand.solid"
+                color="white"
+                _hover={{ bg: 'brand.solidHover' }}
+              >
+                Cargar inventario
+              </Button>
+            </Box>
+          ) : (
+            <Table.ScrollArea>
+              <Table.Root size="sm">
+                <Table.Header>
+                  <Table.Row bg="app.canvas">
+                    <Table.ColumnHeader color="gray.500" fontSize="xs" py={3}>
+                      PRODUCTO
+                    </Table.ColumnHeader>
+                    <Table.ColumnHeader color="gray.500" fontSize="xs" py={3}>
+                      ESTADO / PRECIO
+                    </Table.ColumnHeader>
+                    <Table.ColumnHeader color="gray.500" fontSize="xs" py={3}>
+                      ACTUALIZADO
+                    </Table.ColumnHeader>
                   </Table.Row>
-                ))}
-              </Table.Body>
-            </Table.Root>
-          </Table.ScrollArea>
+                </Table.Header>
+                <Table.Body>
+                  {recentItems.map((item) => {
+                    const isAvailable = Number(item.stock_disponible) > 0;
+                    return (
+                      <Table.Row key={item.id_inventario}>
+                        <Table.Cell py={3.5} fontWeight="600" fontSize="sm" color="gray.800">
+                          {item.nombre_comercial}
+                          {item.concentracion ? ` ${item.concentracion}` : ''}
+                        </Table.Cell>
+                        <Table.Cell py={3.5} fontSize="xs" fontWeight="500">
+                          <HStack gap={2}>
+                            <Badge
+                              bg={isAvailable ? 'status.successSubtle' : 'status.dangerSubtle'}
+                              color={isAvailable ? 'status.successFg' : 'status.dangerFg'}
+                              borderRadius="full"
+                              px={2}
+                              py={0.5}
+                              fontSize="xs"
+                              textTransform="none"
+                            >
+                              {isAvailable ? `Disponible (${item.stock_disponible})` : 'Agotado'}
+                            </Badge>
+                            <Text color="gray.600">
+                              ${Number(item.precio_venta).toFixed(2)}
+                            </Text>
+                          </HStack>
+                        </Table.Cell>
+                        <Table.Cell py={3.5} fontSize="xs" color="gray.500">
+                          {formatRelativeDate(item.actualizado_en)}
+                        </Table.Cell>
+                      </Table.Row>
+                    );
+                  })}
+                </Table.Body>
+              </Table.Root>
+            </Table.ScrollArea>
+          )}
 
           <Box px={6} py={3} borderTop="1px solid" borderColor="gray.100">
-            <Text fontSize="xs" color="gray.400">
+            <Text fontSize="xs" color="gray.500">
               Solo se muestra la actividad de tu establecimiento.
             </Text>
           </Box>
         </Box>
 
-        {/* CARD AVI BOT */}
+        {/* CARD SALUD DE INVENTARIO / AVI */}
         <Box
-          bg="#EFF6FF"
+          bg="brand.infoBg"
           border="1px solid"
-          borderColor="#DBEAFE"
+          borderColor="brand.infoBorder"
           borderRadius="xl"
           p={6}
         >
           <Flex justify="space-between" align="center" mb={4}>
-            <HStack gap={1.5} color="#1B75E8" fontWeight="700" fontSize="sm">
-              <HiSparkles size={16} />
-              <Text>AVI Bot</Text>
+            <HStack gap={1.5} color="brand.solid" fontWeight="700" fontSize="sm">
+              <HiSparkles size={16} aria-hidden="true" />
+              <Text>Disponibilidad AVI</Text>
             </HStack>
             <Badge
-              bg="#DCFCE7"
-              color="#15803D"
+              bg={isSucursalActive ? 'status.successSubtle' : 'status.dangerSubtle'}
+              color={isSucursalActive ? 'status.successFg' : 'status.dangerFg'}
               borderRadius="full"
               px={2.5}
               py={0.5}
@@ -374,45 +527,57 @@ export const MainView = () => {
               fontWeight="600"
               textTransform="none"
             >
-              Activo
+              {isSucursalActive ? 'Sucursal activa' : 'Sucursal cerrada'}
             </Badge>
           </Flex>
 
-          <Text fontWeight="700" fontSize="md" color="gray.900" mb={4}>
-            Más tiempo para tus usuarios.
-          </Text>
+          <Heading as="h2" fontWeight="700" fontSize="md" color="gray.900" mb={4}>
+            Catálogo listo para pacientes.
+          </Heading>
 
           <HStack align="baseline" gap={3} mb={3}>
-            <Text fontSize="3xl" fontWeight="800" color="#1B75E8" lineHeight="1">
-              78%
+            <Text fontSize="3xl" fontWeight="800" color="brand.solid" lineHeight="1">
+              {isLoading ? '—' : `${activePct}%`}
             </Text>
-            <Text fontSize="xs" color="gray.500" lineHeight="short">
-              <Text as="span" fontWeight="700" color="gray.700">
-                14 de 18 consultas
+            <Text fontSize="xs" color="gray.600" lineHeight="short">
+              <Text as="span" fontWeight="700" color="gray.800">
+                {resumen.disponibles} de {resumen.total} productos
               </Text>{' '}
-              resueltas automáticamente
+              con stock disponible en esta sucursal
             </Text>
           </HStack>
 
-          {/* Barra de progreso */}
-          <Box w="100%" h="6px" bg="#DBEAFE" borderRadius="full" overflow="hidden" mb={4}>
-            <Box w="78%" h="100%" bg="#1B75E8" borderRadius="full" />
+          <Box
+            role="progressbar"
+            aria-label="Porcentaje de productos con stock disponible"
+            aria-valuenow={activePct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            w="100%"
+            h="6px"
+            bg="brand.infoBorder"
+            borderRadius="full"
+            overflow="hidden"
+            mb={4}
+          >
+            <Box w={`${activePct}%`} h="100%" bg="brand.solid" borderRadius="full" />
           </Box>
 
-          <Text fontSize="xs" color="gray.500" lineHeight="relaxed" mb={4}>
-            AVI responde usando únicamente la disponibilidad de tu stock.
+          <Text fontSize="xs" color="gray.600" lineHeight="tall" mb={4}>
+            AVI responde a los pacientes usando únicamente el inventario real y activo de tu sucursal.
           </Text>
 
           <Button
+            as={Link}
+            to="/messages"
             variant="plain"
             p={0}
             h="auto"
             fontSize="xs"
             fontWeight="700"
-            color="#1B75E8"
-            onClick={() => navigate('/messages')}
+            color="brand.solid"
           >
-            Mensajes <FiArrowRight />
+            Ir a Mensajes y Bot AVI <FiArrowRight />
           </Button>
         </Box>
       </Grid>

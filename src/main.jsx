@@ -1,12 +1,16 @@
-import React from 'react';
+import { StrictMode } from 'react';
 import ReactDOM from 'react-dom/client';
-import { ChakraProvider, defaultSystem } from '@chakra-ui/react';
+import { ChakraProvider } from '@chakra-ui/react';
+import { aviSystem } from './theme';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
-  <React.StrictMode>
-    <ChakraProvider value={defaultSystem}>
-      <App />
+  <StrictMode>
+    <ChakraProvider value={aviSystem}>
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
     </ChakraProvider>
-  </React.StrictMode>
+  </StrictMode>
 );

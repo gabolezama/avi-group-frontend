@@ -1,374 +1,1024 @@
-import React, { useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import {
+  Badge,
   Box,
+  Button,
+  Center,
+  Dialog,
   Flex,
   Heading,
-  Text,
-  Button,
   HStack,
+  Icon,
+  IconButton,
   Input,
   InputGroup,
-  Table,
+  Portal,
+  Spinner,
   Switch,
-  IconButton,
+  Table,
+  Text,
 } from '@chakra-ui/react';
 import {
-  FiSearch,
-  FiPlus,
-  FiEdit2,
-  FiTrash2,
+  FiCheck,
   FiChevronLeft,
   FiChevronRight,
+  FiPlus,
+  FiRefreshCw,
+  FiSearch,
+  FiTrash2,
 } from 'react-icons/fi';
+import { useAuth } from '../../context/authContext';
+import { inventarioApi } from '../../services/api';
+import {
+  normalizeSearchText,
+  validatePriceInput,
+  validateStockInput,
+} from '../../utils/textSearch';
 
-const INITIAL_PRODUCTS = [
-  {
-    id: '1',
-    name: 'Acetaminofén 500mg',
-    category: 'Paracetamol · Analgésicos',
-    presentation: 'Caja x 10 tabletas',
-    price: '2.50',
-    available: true,
-  },
-  {
-    id: '2',
-    name: 'Loratadina 10mg',
-    category: 'Antialérgicos',
-    presentation: 'Caja x 10 tabletas',
-    price: '3.20',
-    available: true,
-  },
-  {
-    id: '3',
-    name: 'Amoxicilina 500mg',
-    category: 'Antibióticos',
-    presentation: 'Caja x 12 cápsulas',
-    price: '5.80',
-    available: false,
-  },
-  {
-    id: '4',
-    name: 'Ibuprofeno 400mg',
-    category: 'Antiinflamatorios',
-    presentation: 'Caja x 10 tabletas',
-    price: '3.50',
-    available: true,
-  },
-  {
-    id: '5',
-    name: 'Vitamina C 1g',
-    category: 'Vitaminas y suplementos',
-    presentation: 'Tubo x 10 tabletas',
-    price: '4.25',
-    available: true,
-  },
-  {
-    id: '6',
-    name: 'Omeprazol 20mg',
-    category: 'Gastroprotectores',
-    presentation: 'Caja x 14 cápsulas',
-    price: '6.10',
-    available: true,
-  },
-  {
-    id: '7',
-    name: 'Solución fisiológica 0.9%',
-    category: 'Cuidado e higiene',
-    presentation: 'Frasco de 500ml',
-    price: '2.90',
-    available: false,
-  },
-];
+const PAGE_SIZE = 15;
+const SEARCH_FETCH_LIMIT = 100;
+const MAX_SEARCH_PAGES = 10;
+const SEARCH_DEBOUNCE_MS = 250;
 
-export const StockView = () => {
-  const [products, setProducts] = useState(INITIAL_PRODUCTS);
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('all');
-
-  const handlePriceChange = (id, value) => {
-    setProducts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, price: value } : p))
-    );
-  };
-
-  const handleToggleAvailable = (id) => {
-    setProducts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, available: !p.available } : p))
-    );
-  };
-
-  const filteredProducts = products.filter((p) => {
-    const matchesSearch =
-      p.name.toLowerCase().includes(search.toLowerCase()) ||
-      p.category.toLowerCase().includes(search.toLowerCase());
-    if (!matchesSearch) return false;
-    if (filter === 'available') return p.available;
-    if (filter === 'out') return !p.available;
-    return true;
+function formatRelativeTimestamp(isoString) {
+  if (!isoString) return 'Sin actualizaciones';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return 'Sin actualizaciones';
+  return date.toLocaleString('es-VE', {
+    dateStyle: 'short',
+    timeStyle: 'short',
   });
+}
+
+function StockBranchPanel({ farmacia, activeSucursal }) {
+  const navigate = useNavigate();
+
+  const [pagedItems, setPagedItems] = useState([]);
+  const [searchCatalog, setSearchCatalog] = useState({ rows: [], truncated: false });
+  const [resumen, setResumen] = useState({
+    total: 0,
+    disponibles: 0,
+    agotados: 0,
+    ultima_actualizacion: null,
+  });
+  const [serverPagination, setServerPagination] = useState({
+    page: 1,
+    limit: PAGE_SIZE,
+    total: 0,
+    total_pages: 0,
+  });
+  const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState('all');
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (!trimmed) return undefined;
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Borradores editables por fila { [id_inventario]: { price, stock, error, saved } }
+  const [drafts, setDrafts] = useState({});
+  const [savingRowId, setSavingRowId] = useState(null);
+  const lastPositiveStockRef = useRef({});
+
+  // Confirmación de borrado
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  const idSucursal = activeSucursal?.id_sucursal ?? null;
+  const isSucursalActive = Boolean(activeSucursal?.activo);
+
+  const syncDraftsFromRows = useCallback((rows) => {
+    const nextDrafts = {};
+    for (const row of rows) {
+      if (row.stock_disponible > 0) {
+        lastPositiveStockRef.current[row.id_inventario] = row.stock_disponible;
+      }
+      nextDrafts[row.id_inventario] = {
+        price: Number(row.precio_venta).toFixed(2),
+        stock: String(row.stock_disponible),
+        error: '',
+        saved: false,
+      };
+    }
+    setDrafts(nextDrafts);
+  }, []);
+
+  // Modo normal (sin búsqueda): paginación directa en servidor
+  useEffect(() => {
+    if (!idSucursal || !isSucursalActive || debouncedSearch) {
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const disponibleParam =
+      filter === 'available' ? 'true' : filter === 'out' ? 'false' : undefined;
+
+    (async () => {
+      setIsLoading(true);
+      setErrorMessage('');
+      try {
+        const data = await inventarioApi.listBySucursal(
+          idSucursal,
+          { page, limit: PAGE_SIZE, disponible: disponibleParam },
+          { signal: controller.signal }
+        );
+        if (controller.signal.aborted) return;
+
+        const nextPagination = data?.pagination;
+        if (nextPagination) {
+          if (nextPagination.total_pages > 0 && page > nextPagination.total_pages) {
+            setPage(nextPagination.total_pages);
+            return;
+          }
+          if (nextPagination.total_pages === 0 && page !== 1) {
+            setPage(1);
+            return;
+          }
+        }
+
+        const rows = Array.isArray(data?.inventario) ? data.inventario : [];
+        setPagedItems(rows);
+        setResumen(
+          data?.resumen || {
+            total: rows.length,
+            disponibles: 0,
+            agotados: 0,
+            ultima_actualizacion: null,
+          }
+        );
+        setServerPagination(
+          nextPagination || {
+            page,
+            limit: PAGE_SIZE,
+            total: rows.length,
+            total_pages: rows.length > 0 ? 1 : 0,
+          }
+        );
+        syncDraftsFromRows(rows);
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        setErrorMessage(err?.message || 'No se pudo cargar el inventario.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [idSucursal, isSucursalActive, page, filter, debouncedSearch, reloadTick, syncDraftsFromRows]);
+
+  // Modo búsqueda NFD: carga el catálogo filtrado una sola vez (sin re-consultar al cambiar de página)
+  const isSearchActive = Boolean(debouncedSearch);
+  useEffect(() => {
+    if (!idSucursal || !isSucursalActive || !isSearchActive) {
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const disponibleParam =
+      filter === 'available' ? 'true' : filter === 'out' ? 'false' : undefined;
+
+    (async () => {
+      setIsLoading(true);
+      setErrorMessage('');
+      try {
+        const allRows = [];
+        let currentPage = 1;
+        let totalPages = 1;
+        let latestResumen = {
+          total: 0,
+          disponibles: 0,
+          agotados: 0,
+          ultima_actualizacion: null,
+        };
+
+        while (currentPage <= totalPages && currentPage <= MAX_SEARCH_PAGES) {
+          const data = await inventarioApi.listBySucursal(
+            idSucursal,
+            { page: currentPage, limit: SEARCH_FETCH_LIMIT, disponible: disponibleParam },
+            { signal: controller.signal }
+          );
+          if (controller.signal.aborted) return;
+
+          if (currentPage === 1 && data?.resumen) {
+            latestResumen = data.resumen;
+          }
+          const pageRows = Array.isArray(data?.inventario) ? data.inventario : [];
+          allRows.push(...pageRows);
+          totalPages = data?.pagination?.total_pages || 1;
+          currentPage += 1;
+        }
+
+        setSearchCatalog({
+          rows: allRows,
+          truncated: totalPages > MAX_SEARCH_PAGES,
+        });
+        setResumen(latestResumen);
+        syncDraftsFromRows(allRows);
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        setErrorMessage(err?.message || 'No se pudo cargar el inventario.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [idSucursal, isSucursalActive, filter, isSearchActive, reloadTick, syncDraftsFromRows]);
+
+  const searchResult = useMemo(() => {
+    if (!debouncedSearch) return null;
+    const needle = normalizeSearchText(debouncedSearch);
+    const matched = searchCatalog.rows.filter((row) => {
+      const haystack = normalizeSearchText(
+        `${row.nombre_comercial} ${row.principio_activo} ${row.concentracion || ''} ${row.forma_farmaceutica || ''}`
+      );
+      return haystack.includes(needle);
+    });
+    const totalMatched = matched.length;
+    const computedPages = totalMatched === 0 ? 0 : Math.ceil(totalMatched / PAGE_SIZE);
+    const safePage = computedPages === 0 ? 1 : Math.min(page, computedPages);
+    const startIdx = (safePage - 1) * PAGE_SIZE;
+    return {
+      items: matched.slice(startIdx, startIdx + PAGE_SIZE),
+      pagination: {
+        page: safePage,
+        limit: PAGE_SIZE,
+        total: totalMatched,
+        total_pages: computedPages,
+      },
+    };
+  }, [debouncedSearch, searchCatalog.rows, page]);
+
+  const items = searchResult ? searchResult.items : pagedItems;
+  const pagination = searchResult ? searchResult.pagination : serverPagination;
+
+  const handleFilterChange = (nextFilter) => {
+    setFilter(nextFilter);
+    setPage(1);
+  };
+
+  const handleSearchChange = (value) => {
+    setSearch(value);
+    if (!value.trim()) {
+      setDebouncedSearch('');
+    }
+    setPage(1);
+  };
+
+  const updateDraft = (idInventario, patch) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [idInventario]: {
+        ...(prev[idInventario] || { price: '', stock: '0', error: '', saved: false }),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleSaveRow = async (product) => {
+    if (!idSucursal || savingRowId !== null) return;
+
+    const draft = drafts[product.id_inventario] || {
+      price: Number(product.precio_venta).toFixed(2),
+      stock: String(product.stock_disponible),
+    };
+
+    const priceCheck = validatePriceInput(draft.price, { allowDecimalComma: true });
+    if (!priceCheck.ok) {
+      updateDraft(product.id_inventario, { error: priceCheck.error, saved: false });
+      return;
+    }
+
+    const stockCheck = validateStockInput(draft.stock);
+    if (!stockCheck.ok) {
+      updateDraft(product.id_inventario, { error: stockCheck.error, saved: false });
+      return;
+    }
+
+    setSavingRowId(product.id_inventario);
+    updateDraft(product.id_inventario, { error: '', saved: false });
+
+    try {
+      const res = await inventarioApi.upsertItem({
+        id_sucursal: idSucursal,
+        id_medicamento: product.id_medicamento,
+        stock_disponible: stockCheck.value,
+        precio_venta: priceCheck.value,
+      });
+
+      const updated = res?.item;
+      if (updated) {
+        if (updated.stock_disponible > 0) {
+          lastPositiveStockRef.current[updated.id_inventario] = updated.stock_disponible;
+        }
+        setPagedItems((prev) =>
+          prev.map((row) => (row.id_inventario === updated.id_inventario ? updated : row))
+        );
+        setSearchCatalog((prev) => ({
+          ...prev,
+          rows: prev.rows.map((row) =>
+            row.id_inventario === updated.id_inventario ? updated : row
+          ),
+        }));
+        if (updated.actualizado_en) {
+          setResumen((prev) => ({ ...prev, ultima_actualizacion: updated.actualizado_en }));
+        }
+        updateDraft(updated.id_inventario, {
+          price: Number(updated.precio_venta).toFixed(2),
+          stock: String(updated.stock_disponible),
+          error: '',
+          saved: true,
+        });
+
+        const wasAvailable = product.stock_disponible > 0;
+        const isNowAvailable = updated.stock_disponible > 0;
+        if (wasAvailable !== isNowAvailable) {
+          setResumen((prev) => ({
+            ...prev,
+            disponibles: prev.disponibles + (isNowAvailable ? 1 : -1),
+            agotados: prev.agotados + (isNowAvailable ? -1 : 1),
+          }));
+          if (filter !== 'all') {
+            setReloadTick((t) => t + 1);
+          }
+        }
+      }
+    } catch (err) {
+      updateDraft(product.id_inventario, {
+        error: err?.message || 'No se pudo guardar el cambio.',
+        saved: false,
+      });
+    } finally {
+      setSavingRowId(null);
+    }
+  };
+
+  const handleToggleAvailable = async (product, nextAvailable) => {
+    if (!idSucursal || savingRowId !== null) return;
+
+    const draft = drafts[product.id_inventario];
+    const priceCheck = validatePriceInput(
+      draft?.price ?? Number(product.precio_venta).toFixed(2),
+      { allowDecimalComma: true }
+    );
+    const safePrice = priceCheck.ok ? priceCheck.value : Number(product.precio_venta);
+    const nextStock = nextAvailable
+      ? Math.max(1, lastPositiveStockRef.current[product.id_inventario] || 1)
+      : 0;
+
+    setSavingRowId(product.id_inventario);
+    updateDraft(product.id_inventario, { error: '', saved: false });
+
+    try {
+      const res = await inventarioApi.upsertItem({
+        id_sucursal: idSucursal,
+        id_medicamento: product.id_medicamento,
+        stock_disponible: nextStock,
+        precio_venta: safePrice,
+      });
+      const updated = res?.item;
+      if (updated) {
+        setPagedItems((prev) =>
+          prev.map((row) => (row.id_inventario === updated.id_inventario ? updated : row))
+        );
+        setSearchCatalog((prev) => ({
+          ...prev,
+          rows: prev.rows.map((row) =>
+            row.id_inventario === updated.id_inventario ? updated : row
+          ),
+        }));
+        updateDraft(updated.id_inventario, {
+          price: Number(updated.precio_venta).toFixed(2),
+          stock: String(updated.stock_disponible),
+          error: '',
+          saved: true,
+        });
+        setReloadTick((t) => t + 1);
+      }
+    } catch (err) {
+      updateDraft(product.id_inventario, {
+        error: err?.message || 'No se pudo cambiar la disponibilidad.',
+        saved: false,
+      });
+    } finally {
+      setSavingRowId(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !idSucursal || isDeleting) return;
+    setIsDeleting(true);
+    setDeleteError('');
+    try {
+      await inventarioApi.deleteItem(idSucursal, deleteTarget.id_inventario);
+      setDeleteTarget(null);
+      setReloadTick((t) => t + 1);
+    } catch (err) {
+      setDeleteError(err?.message || 'No se pudo eliminar el producto.');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const latestUpdateFromResumen = resumen?.ultima_actualizacion ?? null;
+  const latestUpdateLabel = useMemo(() => {
+    if (latestUpdateFromResumen) {
+      return formatRelativeTimestamp(latestUpdateFromResumen);
+    }
+    if (items.length === 0) return 'Sin registros';
+    const timestamps = items
+      .map((i) => (i.actualizado_en ? new Date(i.actualizado_en).getTime() : 0))
+      .filter((t) => t > 0);
+    if (timestamps.length === 0) return 'Sin registros';
+    return formatRelativeTimestamp(new Date(Math.max(...timestamps)).toISOString());
+  }, [latestUpdateFromResumen, items]);
+
+  const startItem =
+    items.length === 0 || pagination.total === 0
+      ? 0
+      : Math.min((pagination.page - 1) * pagination.limit + 1, pagination.total);
+  const endItem =
+    items.length === 0 || pagination.total === 0
+      ? 0
+      : Math.min(startItem + items.length - 1, pagination.total);
+
+  const visiblePages = useMemo(() => {
+    const totalPages = pagination.total_pages;
+    if (totalPages <= 1) return totalPages === 1 ? [1] : [];
+    const current = pagination.page;
+    const start = Math.max(1, current - 2);
+    const end = Math.min(totalPages, current + 2);
+    const list = [];
+    for (let p = start; p <= end; p += 1) list.push(p);
+    return list;
+  }, [pagination.page, pagination.total_pages]);
 
   return (
     <Box>
       {/* HEADER DE PÁGINA */}
-      <Flex justify="space-between" align="flex-start" mb={6}>
+      <Flex justify="space-between" align="flex-start" wrap="wrap" gap={4} mb={6}>
         <Box>
-          <Heading size="lg" color="gray.900" mb={1}>
+          <Heading as="h1" size="lg" color="gray.900" mb={1}>
             Mi Stock
           </Heading>
           <Text fontSize="sm" color="gray.500">
-            Consulta y actualiza la disponibilidad de tus productos al instante.
+            Consulta y actualiza precios, existencias y disponibilidad en tiempo real.
           </Text>
         </Box>
         <Button
-          bg="#1B75E8"
+          bg="brand.solid"
           color="white"
-          _hover={{ bg: '#1560C4' }}
+          _hover={{ bg: 'brand.solidHover' }}
           size="md"
           borderRadius="lg"
           fontWeight="600"
+          onClick={() => navigate('/load-stock')}
         >
           <FiPlus />
           Agregar producto
         </Button>
       </Flex>
 
-      {/* BUSCADOR + FILTROS */}
-      <Flex gap={4} mb={6} wrap="wrap" align="center">
-        <InputGroup
-          flex="1"
-          minW="280px"
-          startElement={<FiSearch color="#9CA3AF" />}
+      {/* AVISO SI NO HAY SUCURSAL ACTIVA */}
+      {!idSucursal && (
+        <Box bg="white" border="1px solid" borderColor="gray.200" borderRadius="xl" p={8} textAlign="center">
+          <Text fontWeight="700" color="gray.800" mb={1}>
+            No hay una sucursal vinculada a tu cuenta
+          </Text>
+          <Text fontSize="sm" color="gray.500">
+            Inicia sesión con una cuenta administradora de farmacia para gestionar el inventario.
+          </Text>
+        </Box>
+      )}
+
+      {idSucursal && !isSucursalActive && (
+        <Box
+          role="alert"
+          bg="status.warningBg"
+          border="1px solid"
+          borderColor="status.warningBorder"
+          borderRadius="xl"
+          p={5}
+          mb={6}
         >
-          <Input
+          <Text fontWeight="700" fontSize="sm" color="status.warningFg" mb={1}>
+            Sucursal cerrada temporalmente
+          </Text>
+          <Text fontSize="xs" color="status.warningFgMuted">
+            Activa &quot;Mi Local: Abierto&quot; en la barra superior o en Perfil y Horarios para consultar y editar el stock de {activeSucursal.nombre_sucursal}.
+          </Text>
+        </Box>
+      )}
+
+      {idSucursal && isSucursalActive && (
+        <>
+          {/* BUSCADOR + FILTROS */}
+          <Flex gap={4} mb={6} wrap="wrap" align="center">
+            <InputGroup flex="1" minW="280px" startElement={<Icon color="gray.400"><FiSearch /></Icon>}>
+              <Input
+                aria-label="Buscar producto por nombre comercial o principio activo"
+                bg="white"
+                placeholder="Buscar por nombre comercial o principio activo (sin tildes)..."
+                value={search}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                borderColor="gray.200"
+                borderRadius="lg"
+                fontSize="sm"
+              />
+            </InputGroup>
+
+            <HStack gap={2} wrap="wrap">
+              <Button
+                size="sm"
+                h="40px"
+                px={4}
+                borderRadius="lg"
+                bg={filter === 'all' ? 'brand.subtle' : 'white'}
+                color={filter === 'all' ? 'brand.solid' : 'gray.600'}
+                border="1px solid"
+                borderColor={filter === 'all' ? 'transparent' : 'gray.200'}
+                onClick={() => handleFilterChange('all')}
+              >
+                Todos{' '}
+                <Text as="span" ml={1.5} fontWeight="700">
+                  {resumen.total}
+                </Text>
+              </Button>
+              <Button
+                size="sm"
+                h="40px"
+                px={4}
+                borderRadius="lg"
+                bg={filter === 'available' ? 'brand.subtle' : 'white'}
+                color={filter === 'available' ? 'brand.solid' : 'gray.600'}
+                border="1px solid"
+                borderColor={filter === 'available' ? 'transparent' : 'gray.200'}
+                onClick={() => handleFilterChange('available')}
+              >
+                Disponibles{' '}
+                <Text as="span" ml={1.5} fontWeight="700">
+                  {resumen.disponibles}
+                </Text>
+              </Button>
+              <Button
+                size="sm"
+                h="40px"
+                px={4}
+                borderRadius="lg"
+                bg={filter === 'out' ? 'brand.subtle' : 'white'}
+                color={filter === 'out' ? 'brand.solid' : 'gray.600'}
+                border="1px solid"
+                borderColor={filter === 'out' ? 'transparent' : 'gray.200'}
+                onClick={() => handleFilterChange('out')}
+              >
+                Agotados{' '}
+                <Text as="span" ml={1.5} fontWeight="700">
+                  {resumen.agotados}
+                </Text>
+              </Button>
+            </HStack>
+          </Flex>
+
+          {debouncedSearch && searchCatalog.truncated && (
+            <Box
+              role="status"
+              bg="status.warningBg"
+              border="1px solid"
+              borderColor="status.warningBorder"
+              borderRadius="xl"
+              px={5}
+              py={3}
+              mb={4}
+            >
+              <Text fontSize="xs" color="status.warningFg">
+                La búsqueda se evaluó sobre los primeros {(MAX_SEARCH_PAGES * SEARCH_FETCH_LIMIT).toLocaleString('es-VE')} productos de la sucursal.
+              </Text>
+            </Box>
+          )}
+
+          {/* ERROR GLOBAL */}
+          {errorMessage && (
+            <Flex
+              role="alert"
+              bg="status.dangerBg"
+              border="1px solid"
+              borderColor="status.dangerBorder"
+              borderRadius="xl"
+              px={5}
+              py={3.5}
+              mb={5}
+              align="center"
+              justify="space-between"
+              gap={4}
+            >
+              <Text fontSize="sm" color="status.dangerFg">
+                {errorMessage}
+              </Text>
+              <Button
+                size="xs"
+                variant="outline"
+                borderColor="status.dangerBorderStrong"
+                color="status.dangerFg"
+                onClick={() => setReloadTick((t) => t + 1)}
+              >
+                <FiRefreshCw />
+                Reintentar
+              </Button>
+            </Flex>
+          )}
+
+          {/* CARD DE TABLA */}
+          <Box
             bg="white"
-            placeholder="Buscar en mi inventario..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            borderRadius="xl"
+            border="1px solid"
             borderColor="gray.200"
-            borderRadius="lg"
-            fontSize="sm"
-          />
-        </InputGroup>
-
-        <HStack gap={2}>
-          <Button
-            size="sm"
-            h="40px"
-            px={4}
-            borderRadius="lg"
-            bg={filter === 'all' ? '#EBF4FF' : 'white'}
-            color={filter === 'all' ? '#1B75E8' : 'gray.600'}
-            border="1px solid"
-            borderColor={filter === 'all' ? 'transparent' : 'gray.200'}
-            onClick={() => setFilter('all')}
+            overflow="hidden"
           >
-            Todos <Text as="span" ml={1.5} fontWeight="700">1,240</Text>
-          </Button>
-          <Button
-            size="sm"
-            h="40px"
-            px={4}
-            borderRadius="lg"
-            bg={filter === 'available' ? '#EBF4FF' : 'white'}
-            color={filter === 'available' ? '#1B75E8' : 'gray.600'}
-            border="1px solid"
-            borderColor={filter === 'available' ? 'transparent' : 'gray.200'}
-            onClick={() => setFilter('available')}
-          >
-            Disponibles <Text as="span" ml={1.5} fontWeight="700">1,198</Text>
-          </Button>
-          <Button
-            size="sm"
-            h="40px"
-            px={4}
-            borderRadius="lg"
-            bg={filter === 'out' ? '#EBF4FF' : 'white'}
-            color={filter === 'out' ? '#1B75E8' : 'gray.600'}
-            border="1px solid"
-            borderColor={filter === 'out' ? 'transparent' : 'gray.200'}
-            onClick={() => setFilter('out')}
-          >
-            Agotados <Text as="span" ml={1.5} fontWeight="700">42</Text>
-          </Button>
-        </HStack>
-      </Flex>
-
-      {/* CARD DE TABLA */}
-      <Box
-        bg="white"
-        borderRadius="xl"
-        border="1px solid"
-        borderColor="gray.200"
-        overflow="hidden"
-      >
-        <Flex
-          justify="space-between"
-          align="center"
-          px={6}
-          py={4}
-          borderBottom="1px solid"
-          borderColor="gray.100"
-        >
-          <Text fontWeight="700" fontSize="md" color="gray.800">
-            Inventario de Farmacia Central
-          </Text>
-          <Text fontSize="xs" color="gray.400">
-            Última actualización: hace 2h
-          </Text>
-        </Flex>
-
-        <Table.ScrollArea>
-          <Table.Root size="md" interactive>
-            <Table.Header>
-              <Table.Row bg="transparent">
-                <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
-                  PRODUCTO
-                </Table.ColumnHeader>
-                <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
-                  PRESENTACIÓN
-                </Table.ColumnHeader>
-                <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
-                  PRECIO $
-                </Table.ColumnHeader>
-                <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
-                  DISPONIBILIDAD
-                </Table.ColumnHeader>
-                <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
-                  ACCIONES
-                </Table.ColumnHeader>
-              </Table.Row>
-            </Table.Header>
-
-            <Table.Body>
-              {filteredProducts.map((product) => (
-                <Table.Row key={product.id}>
-                  <Table.Cell py={3.5}>
-                    <Text fontWeight="600" fontSize="sm" color="gray.800">
-                      {product.name}
-                    </Text>
-                    <Text fontSize="xs" color="gray.500">
-                      {product.category}
-                    </Text>
-                  </Table.Cell>
-                  <Table.Cell fontSize="sm" color="gray.600">
-                    {product.presentation}
-                  </Table.Cell>
-                  <Table.Cell>
-                    <Input
-                      value={product.price}
-                      onChange={(e) => handlePriceChange(product.id, e.target.value)}
-                      size="sm"
-                      w="96px"
-                      borderRadius="md"
-                      borderColor="gray.200"
-                      fontWeight="500"
-                    />
-                  </Table.Cell>
-                  <Table.Cell>
-                    <HStack gap={2.5}>
-                      <Switch.Root
-                        colorPalette="green"
-                        checked={product.available}
-                        onCheckedChange={() => handleToggleAvailable(product.id)}
-                      >
-                        <Switch.HiddenInput />
-                        <Switch.Control>
-                          <Switch.Thumb />
-                        </Switch.Control>
-                      </Switch.Root>
-                      <Text
-                        fontSize="xs"
-                        fontWeight="600"
-                        color={product.available ? 'green.600' : 'red.500'}
-                      >
-                        {product.available ? 'Disponible' : 'Agotado'}
-                      </Text>
-                    </HStack>
-                  </Table.Cell>
-                  <Table.Cell>
-                    <HStack gap={1}>
-                      <IconButton
-                        aria-label="Editar producto"
-                        variant="ghost"
-                        size="sm"
-                        color="gray.500"
-                      >
-                        <FiEdit2 />
-                      </IconButton>
-                      <IconButton
-                        aria-label="Eliminar producto"
-                        variant="ghost"
-                        size="sm"
-                        color="gray.500"
-                      >
-                        <FiTrash2 />
-                      </IconButton>
-                    </HStack>
-                  </Table.Cell>
-                </Table.Row>
-              ))}
-            </Table.Body>
-          </Table.Root>
-        </Table.ScrollArea>
-
-        {/* PAGINACIÓN */}
-        <Flex
-          justify="space-between"
-          align="center"
-          px={6}
-          py={4}
-          borderTop="1px solid"
-          borderColor="gray.100"
-        >
-          <Text fontSize="xs" color="gray.500">
-            Mostrando 1–7 de 1,240 productos
-          </Text>
-
-          <HStack gap={1}>
-            <IconButton
-              aria-label="Anterior"
-              size="xs"
-              variant="ghost"
-              color="gray.500"
+            <Flex
+              justify="space-between"
+              align="center"
+              px={6}
+              py={4}
+              borderBottom="1px solid"
+              borderColor="gray.100"
+              wrap="wrap"
+              gap={2}
             >
-              <FiChevronLeft />
-            </IconButton>
-            <Button size="xs" bg="#EBF4FF" color="#1B75E8" fontWeight="700">
-              1
-            </Button>
-            <Button size="xs" variant="ghost" color="gray.600">
-              2
-            </Button>
-            <Button size="xs" variant="ghost" color="gray.600">
-              3
-            </Button>
-            <Text fontSize="xs" color="gray.400" px={1}>
-              ...
+              <Text fontWeight="700" fontSize="md" color="gray.800">
+                Inventario de {farmacia?.nombre || 'Mi Farmacia'} — {activeSucursal.nombre_sucursal}
+              </Text>
+              <Text fontSize="xs" color="gray.400">
+                Última actualización: {latestUpdateLabel}
+              </Text>
+            </Flex>
+
+            {isLoading ? (
+              <Center py={14} gap={3}>
+                <Spinner size="md" color="brand.solid" />
+                <Text fontSize="sm" color="gray.500">
+                  Cargando inventario...
+                </Text>
+              </Center>
+            ) : items.length === 0 ? (
+              <Center py={14} px={6} flexDirection="column" textAlign="center" gap={3}>
+                <Text fontWeight="700" color="gray.700">
+                  {search.trim() || filter !== 'all'
+                    ? 'No se encontraron productos con ese filtro'
+                    : 'Aún no tienes productos cargados en esta sucursal'}
+                </Text>
+                <Text fontSize="xs" color="gray.500" maxW="360px">
+                  {search.trim() || filter !== 'all'
+                    ? 'Prueba limpiar el buscador o cambiar el filtro de disponibilidad.'
+                    : 'Importa tu archivo CSV o agrega medicamentos uno por uno desde Cargar Inventario.'}
+                </Text>
+                {!search.trim() && filter === 'all' && (
+                  <Button
+                    size="sm"
+                    bg="brand.solid"
+                    color="white"
+                    _hover={{ bg: 'brand.solidHover' }}
+                    onClick={() => navigate('/load-stock')}
+                  >
+                    <FiPlus />
+                    Ir a Cargar Inventario
+                  </Button>
+                )}
+              </Center>
+            ) : (
+              <Table.ScrollArea>
+                <Table.Root size="md" interactive>
+                  <Table.Header>
+                    <Table.Row bg="transparent">
+                      <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
+                        PRODUCTO
+                      </Table.ColumnHeader>
+                      <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
+                        PRESENTACIÓN
+                      </Table.ColumnHeader>
+                      <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
+                        STOCK
+                      </Table.ColumnHeader>
+                      <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
+                        PRECIO $
+                      </Table.ColumnHeader>
+                      <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
+                        DISPONIBILIDAD
+                      </Table.ColumnHeader>
+                      <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
+                        ACCIONES
+                      </Table.ColumnHeader>
+                    </Table.Row>
+                  </Table.Header>
+
+                  <Table.Body>
+                    {items.map((product) => {
+                      const draft = drafts[product.id_inventario] || {
+                        price: Number(product.precio_venta).toFixed(2),
+                        stock: String(product.stock_disponible),
+                        error: '',
+                        saved: false,
+                      };
+                      const isAvailable = product.stock_disponible > 0;
+                      const isRowSaving = savingRowId === product.id_inventario;
+                      const isDirty =
+                        draft.price !== Number(product.precio_venta).toFixed(2) ||
+                        draft.stock !== String(product.stock_disponible);
+
+                      return (
+                        <Table.Row key={product.id_inventario}>
+                          <Table.Cell py={3.5}>
+                            <HStack gap={2} mb={0.5}>
+                              <Text fontWeight="600" fontSize="sm" color="gray.800">
+                                {product.nombre_comercial}
+                              </Text>
+                              {product.requiere_recipe && (
+                                <Badge colorPalette="orange" variant="subtle" size="sm">
+                                  Récipe
+                                </Badge>
+                              )}
+                            </HStack>
+                            <Text fontSize="xs" color="gray.500">
+                              {product.principio_activo}
+                            </Text>
+                            {draft.error && (
+                              <Text fontSize="xs" color="red.600" mt={1}>
+                                {draft.error}
+                              </Text>
+                            )}
+                          </Table.Cell>
+
+                          <Table.Cell fontSize="sm" color="gray.600">
+                            {[product.concentracion, product.forma_farmaceutica]
+                              .filter(Boolean)
+                              .join(' · ') || '—'}
+                          </Table.Cell>
+
+                          <Table.Cell>
+                            <Input
+                              aria-label={`Stock de ${product.nombre_comercial}`}
+                              value={draft.stock}
+                              onChange={(e) =>
+                                updateDraft(product.id_inventario, {
+                                  stock: e.target.value,
+                                  error: '',
+                                  saved: false,
+                                })
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveRow(product);
+                              }}
+                              disabled={isRowSaving}
+                              size="sm"
+                              w="80px"
+                              borderRadius="md"
+                              borderColor="gray.200"
+                              fontWeight="500"
+                            />
+                          </Table.Cell>
+
+                          <Table.Cell>
+                            <Input
+                              aria-label={`Precio de ${product.nombre_comercial}`}
+                              value={draft.price}
+                              onChange={(e) =>
+                                updateDraft(product.id_inventario, {
+                                  price: e.target.value,
+                                  error: '',
+                                  saved: false,
+                                })
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveRow(product);
+                              }}
+                              disabled={isRowSaving}
+                              size="sm"
+                              w="96px"
+                              borderRadius="md"
+                              borderColor={draft.error ? 'red.400' : 'gray.200'}
+                              fontWeight="500"
+                            />
+                          </Table.Cell>
+
+                          <Table.Cell>
+                            <Switch.Root
+                              colorPalette="green"
+                              gap={2.5}
+                              checked={isAvailable}
+                              disabled={isRowSaving}
+                              onCheckedChange={(e) => handleToggleAvailable(product, e.checked)}
+                            >
+                              <Switch.HiddenInput />
+                              <Switch.Control>
+                                <Switch.Thumb />
+                              </Switch.Control>
+                              <Switch.Label
+                                fontSize="xs"
+                                fontWeight="600"
+                                color={isAvailable ? 'green.600' : 'red.500'}
+                              >
+                                {isAvailable ? 'Disponible' : 'Agotado'}
+                              </Switch.Label>
+                            </Switch.Root>
+                          </Table.Cell>
+
+                          <Table.Cell>
+                            <HStack gap={1.5}>
+                              <Button
+                                size="xs"
+                                bg={isDirty ? 'brand.solid' : 'gray.100'}
+                                color={isDirty ? 'white' : 'gray.600'}
+                                _hover={{ bg: isDirty ? 'brand.solidHover' : 'gray.200' }}
+                                disabled={!isDirty || isRowSaving}
+                                loading={isRowSaving}
+                                onClick={() => handleSaveRow(product)}
+                              >
+                                <FiCheck />
+                                Guardar
+                              </Button>
+
+                              {draft.saved && !isDirty && (
+                                <Badge colorPalette="green" variant="subtle" size="sm">
+                                  Guardado
+                                </Badge>
+                              )}
+
+                              <IconButton
+                                aria-label={`Eliminar ${product.nombre_comercial}`}
+                                variant="ghost"
+                                size="sm"
+                                color="gray.500"
+                                _hover={{ color: 'red.600', bg: 'red.50' }}
+                                disabled={isRowSaving}
+                                onClick={() => {
+                                  setDeleteError('');
+                                  setDeleteTarget(product);
+                                }}
+                              >
+                                <FiTrash2 />
+                              </IconButton>
+                            </HStack>
+                          </Table.Cell>
+                        </Table.Row>
+                      );
+                    })}
+                  </Table.Body>
+                </Table.Root>
+              </Table.ScrollArea>
+            )}
+
+            {/* PAGINACIÓN */}
+            <Flex
+              justify="space-between"
+              align="center"
+              px={6}
+              py={4}
+              borderTop="1px solid"
+              borderColor="gray.100"
+              wrap="wrap"
+              gap={3}
+            >
+              <Text fontSize="xs" color="gray.500">
+                Mostrando {startItem}–{endItem} de {pagination.total} productos
+              </Text>
+
+              {pagination.total_pages > 1 && (
+                <HStack gap={1}>
+                  <IconButton
+                    aria-label="Página anterior"
+                    size="xs"
+                    variant="ghost"
+                    color="gray.500"
+                    disabled={pagination.page <= 1 || isLoading}
+                    onClick={() => setPage(Math.max(1, pagination.page - 1))}
+                  >
+                    <FiChevronLeft />
+                  </IconButton>
+
+                  {visiblePages.map((p) => (
+                    <Button
+                      key={p}
+                      size="xs"
+                      bg={p === pagination.page ? 'brand.subtle' : 'transparent'}
+                      color={p === pagination.page ? 'brand.solid' : 'gray.600'}
+                      fontWeight={p === pagination.page ? '700' : '500'}
+                      variant={p === pagination.page ? 'solid' : 'ghost'}
+                      disabled={isLoading}
+                      onClick={() => setPage(p)}
+                    >
+                      {p}
+                    </Button>
+                  ))}
+
+                  <IconButton
+                    aria-label="Página siguiente"
+                    size="xs"
+                    variant="ghost"
+                    color="gray.500"
+                    disabled={pagination.page >= pagination.total_pages || isLoading}
+                    onClick={() => setPage(Math.min(pagination.total_pages, pagination.page + 1))}
+                  >
+                    <FiChevronRight />
+                  </IconButton>
+                </HStack>
+              )}
+            </Flex>
+          </Box>
+
+          {/* NOTA INFERIOR */}
+          <Flex justify="space-between" align="center" mt={4} px={1} pr={16}>
+            <Text fontSize="xs" color="gray.500">
+              Los cambios de stock y precio se reflejan inmediatamente en el catálogo de tu sucursal.
             </Text>
-            <Button size="xs" variant="ghost" color="gray.600">
-              178
-            </Button>
-            <IconButton
-              aria-label="Siguiente"
-              size="xs"
-              variant="ghost"
-              color="gray.500"
-            >
-              <FiChevronRight />
-            </IconButton>
-          </HStack>
-        </Flex>
-      </Box>
+            <Text fontSize="xs" fontWeight="600" color="brand.solid">
+              Solo mi inventario
+            </Text>
+          </Flex>
+        </>
+      )}
 
-      {/* NOTA INFERIOR */}
-      <Flex justify="space-between" align="center" mt={4} px={1} pr={16}>
-        <Text fontSize="xs" color="gray.500">
-          Los cambios de disponibilidad se reflejan inmediatamente en las respuestas de AVI Bot.
-        </Text>
-        <Text fontSize="xs" fontWeight="600" color="#1B75E8">
-          Solo mi inventario
-        </Text>
-      </Flex>
+      {/* MODAL DE CONFIRMACIÓN DE BORRADO */}
+      <Dialog.Root
+        open={Boolean(deleteTarget)}
+        onOpenChange={(e) => {
+          if (!e.open && !isDeleting) {
+            setDeleteTarget(null);
+            setDeleteError('');
+          }
+        }}
+      >
+        <Portal>
+          <Dialog.Backdrop />
+          <Dialog.Positioner>
+            <Dialog.Content borderRadius="xl" p={2}>
+              <Dialog.Header>
+                <Dialog.Title fontSize="md" fontWeight="700" color="gray.900">
+                  Eliminar producto del inventario
+                </Dialog.Title>
+              </Dialog.Header>
+              <Dialog.Body>
+                <Text fontSize="sm" color="gray.600" lineHeight="tall">
+                  ¿Seguro que deseas eliminar{' '}
+                  <Text as="span" fontWeight="700" color="gray.900">
+                    {deleteTarget?.nombre_comercial}
+                  </Text>{' '}
+                  de {activeSucursal?.nombre_sucursal}? Esta acción quitará el registro de stock de esta sucursal.
+                </Text>
+                {deleteError && (
+                  <Text fontSize="xs" color="red.600" mt={3}>
+                    {deleteError}
+                  </Text>
+                )}
+              </Dialog.Body>
+              <Dialog.Footer gap={2}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isDeleting}
+                  onClick={() => setDeleteTarget(null)}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  size="sm"
+                  colorPalette="red"
+                  loading={isDeleting}
+                  disabled={isDeleting}
+                  onClick={handleConfirmDelete}
+                >
+                  Eliminar
+                </Button>
+              </Dialog.Footer>
+            </Dialog.Content>
+          </Dialog.Positioner>
+        </Portal>
+      </Dialog.Root>
     </Box>
+  );
+}
+
+export const StockView = () => {
+  const { farmacia, activeSucursal } = useAuth();
+  return (
+    <StockBranchPanel
+      key={activeSucursal?.id_sucursal ?? 'none'}
+      farmacia={farmacia}
+      activeSucursal={activeSucursal}
+    />
   );
 };

@@ -1,175 +1,294 @@
-import React, { useState, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import {
+  Badge,
   Box,
-  Flex,
-  VStack,
-  HStack,
-  Heading,
-  Text,
   Button,
+  Field,
+  Flex,
+  Heading,
+  Icon,
+  IconButton,
   Input,
   Table,
-  Switch,
-  Badge,
-  IconButton,
+  Text,
+  VStack,
 } from '@chakra-ui/react';
 import {
-  FiUploadCloud,
+  FiCheckCircle,
   FiDownload,
   FiPlus,
   FiTrash2,
-  FiCheckCircle,
+  FiUploadCloud,
 } from 'react-icons/fi';
+import { useAuth } from '../../context/authContext';
+import { inventarioApi } from '../../services/api';
+import {
+  buildPharmacyTemplateCsv,
+  MAX_CSV_ROWS,
+  parseCsvInventory,
+  sanitizeCsvCell,
+  validateCsvFile,
+} from '../../utils/csvParser';
+import { validatePriceInput, validateStockInput } from '../../utils/textSearch';
+
+const MAX_INT4 = 2147483647;
 
 export default function LoadStockView() {
-  // --- Estados para Carga Masiva (Card 1) ---
-  const [bulkProducts, setBulkProducts] = useState([]);
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const requestedMode = searchParams.get('mode');
+  const { activeSucursal } = useAuth();
+
+  // --- Estados de Carga Masiva ---
+  const [queueItems, setQueueItems] = useState([]);
+  const queueItemsRef = useRef([]);
   const [isDragging, setIsDragging] = useState(false);
   const [fileName, setFileName] = useState('');
+  const [parseErrors, setParseErrors] = useState([]);
+  const [statusBanner, setStatusBanner] = useState(null); // { type: 'success' | 'error', text }
   const [isSavingBulk, setIsSavingBulk] = useState(false);
   const fileInputRef = useRef(null);
+  const bulkSectionRef = useRef(null);
+  const singleSectionRef = useRef(null);
+  const singleMedInputRef = useRef(null);
+  const dragDepthRef = useRef(0);
 
-  // --- Estados para Carga Individual (Card 2) ---
+  useEffect(() => {
+    if (requestedMode === 'single') {
+      singleSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      singleMedInputRef.current?.focus();
+    } else if (requestedMode === 'bulk') {
+      bulkSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [requestedMode]);
+
+  // --- Estados de Carga Individual ---
   const [singleProduct, setSingleProduct] = useState({
-    nombre: '',
-    presentacion: '',
-    precio: '',
-    disponible: true,
+    id_medicamento: '',
+    nombre_comercial: '',
+    stock_disponible: '1',
+    precio_venta: '',
   });
+  const [singleError, setSingleError] = useState('');
 
-  // 1. Descargar plantilla CSV AVI
-  const handleDownloadTemplate = () => {
-    const csvContent =
-      'nombre,presentacion,precio,disponible\n' +
-      'Harina de Maíz Precocida,1 kg,1.25,true\n' +
-      'Aceite Vegetal,1 L,2.80,true\n' +
-      'Arroz Blanco Tipo I,900 g,1.10,false\n';
+  const idSucursal = activeSucursal?.id_sucursal ?? null;
+  const isSucursalActive = Boolean(activeSucursal?.activo);
 
+  // 1. Descargar plantilla CSV farmacéutica AVI
+  const handleDownloadTemplate = (e) => {
+    e.stopPropagation();
+    const csvContent = buildPharmacyTemplateCsv();
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'plantilla_carga_masiva_AVI.csv');
+    link.setAttribute('download', 'plantilla_inventario_AVI.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
-  // 2. Parsear archivo CSV (y base para Excel)
-  const parseCSV = (text) => {
-    const lines = text
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-
-    if (lines.length < 2) return [];
-
-    // Detectar separador (coma o punto y coma)
-    const separator = lines[0].includes(';') ? ';' : ',';
-    const headers = lines[0].split(separator).map((h) => h.trim().toLowerCase());
-
-    return lines.slice(1).map((line, index) => {
-      const cols = line.split(separator).map((c) => c.trim());
-      const row = {};
-      headers.forEach((header, i) => {
-        row[header] = cols[i] ?? '';
-      });
-
-      const dispRaw = String(row.disponible || '').toLowerCase();
-      const disponible =
-        dispRaw === 'true' || dispRaw === '1' || dispRaw === 'si' || dispRaw === 'sí';
-
-      return {
-        id: `${Date.now()}-${index}`,
-        nombre: row.nombre || 'Sin nombre',
-        presentacion: row.presentacion || '-',
-        precio: parseFloat(row.precio) || 0,
-        disponible,
-      };
-    });
-  };
-
+  // 2. Validar y parsear CSV preservando ítems manuales existentes
   const processFile = (file) => {
-    if (!file) return;
-    setFileName(file.name);
+    if (!file || isSavingBulk) return;
+    setStatusBanner(null);
+    setParseErrors([]);
 
+    const fileCheck = validateCsvFile(file);
+    if (!fileCheck.ok) {
+      setFileName('');
+      setParseErrors([fileCheck.error]);
+      return;
+    }
+
+    setFileName(file.name);
     const reader = new FileReader();
+    reader.onerror = () => {
+      setParseErrors(['No se pudo leer el archivo seleccionado. Intenta nuevamente.']);
+    };
     reader.onload = (event) => {
       const content = event.target?.result;
-      if (typeof content === 'string') {
-        const parsed = parseCSV(content);
-        setBulkProducts(parsed);
+      if (typeof content !== 'string') {
+        setParseErrors(['El contenido del archivo no es texto CSV válido.']);
+        return;
       }
-      // Si instalas 'xlsx', aquí puedes leer también .xlsx/.xls usando XLSX.read(content, { type: 'array' })
+
+      const { items: parsed, errors } = parseCsvInventory(content);
+      setParseErrors(errors);
+
+      if (parsed.length === 0) return;
+
+      const merged = new Map();
+      for (const existing of queueItemsRef.current) {
+        merged.set(existing.id_medicamento, existing);
+      }
+      for (const item of parsed) {
+        merged.set(item.id_medicamento, {
+          ...item,
+          source: 'csv',
+        });
+      }
+      const combined = Array.from(merged.values());
+      const finalItems = combined.length > MAX_CSV_ROWS ? combined.slice(0, MAX_CSV_ROWS) : combined;
+      if (combined.length > MAX_CSV_ROWS) {
+        setParseErrors([
+          ...errors,
+          `La cola combinada supera el límite de ${MAX_CSV_ROWS} productos; se conservaron los primeros ${MAX_CSV_ROWS}.`,
+        ]);
+      }
+      queueItemsRef.current = finalItems;
+      setQueueItems(finalItems);
     };
-    reader.readAsText(file);
+    reader.readAsText(file, 'utf-8');
   };
 
-  // Eventos Drag & Drop
-  const handleDragOver = (e) => {
+  // Drag & Drop sin parpadeo
+  const handleDragEnter = (e) => {
     e.preventDefault();
+    e.stopPropagation();
+    if (isSavingBulk) return;
+    dragDepthRef.current += 1;
     setIsDragging(true);
   };
 
-  const handleDragLeave = () => {
-    setIsDragging(false);
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragging(false);
+    }
   };
 
   const handleDrop = (e) => {
     e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
     setIsDragging(false);
+    if (isSavingBulk) return;
     const file = e.dataTransfer.files?.[0];
     processFile(file);
   };
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
+    // Reset inmediato para permitir volver a elegir el mismo archivo
+    e.target.value = '';
     processFile(file);
   };
 
-  const handleRemoveBulkRow = (id) => {
-    setBulkProducts((prev) => prev.filter((item) => item.id !== id));
+  const handleRemoveRow = (idMedicamento) => {
+    if (isSavingBulk) return;
+    const next = queueItemsRef.current.filter((item) => item.id_medicamento !== idMedicamento);
+    queueItemsRef.current = next;
+    setQueueItems(next);
   };
 
-  // 3. Guardar carga masiva en sistema
+  // 3. Guardar lote en backend (transaccional)
   const handleSaveBulkProducts = async () => {
-    if (bulkProducts.length === 0) return;
+    if (queueItems.length === 0 || isSavingBulk || !idSucursal || !isSucursalActive) return;
     setIsSavingBulk(true);
+    setStatusBanner(null);
+
     try {
-      // TODO: Reemplazar con tu llamada real a la API / backend
-      console.log('Guardando productos masivos en sistema:', bulkProducts);
-      await new Promise((res) => setTimeout(res, 600));
-      alert(`Se guardaron ${bulkProducts.length} productos en el sistema.`);
-      setBulkProducts([]);
+      const payload = {
+        id_sucursal: idSucursal,
+        items: queueItems.map((item) => ({
+          id_medicamento: item.id_medicamento,
+          stock_disponible: item.stock_disponible,
+          precio_venta: item.precio_venta,
+        })),
+      };
+
+      const res = await inventarioApi.uploadBatch(payload);
+      const count = res?.procesados ?? queueItems.length;
+      queueItemsRef.current = [];
+      setQueueItems([]);
       setFileName('');
+      setParseErrors([]);
+      setStatusBanner({
+        type: 'success',
+        text: `Se guardaron ${count} productos correctamente en ${activeSucursal.nombre_sucursal}.`,
+      });
+    } catch (err) {
+      setStatusBanner({
+        type: 'error',
+        text:
+          err?.message ||
+          'No se pudo guardar el lote de inventario. Tus productos siguen en la cola.',
+      });
     } finally {
       setIsSavingBulk(false);
     }
   };
 
-  // 4. Agregar producto individual
+  // 4. Agregar producto individual a la cola (preservado junto a ítems CSV)
   const handleAddSingleProduct = (e) => {
     e.preventDefault();
-    if (!singleProduct.nombre.trim() || !singleProduct.precio) return;
+    if (isSavingBulk) return;
+    setSingleError('');
+    setStatusBanner(null);
 
-    const newProduct = {
-      id: `${Date.now()}`,
-      nombre: singleProduct.nombre.trim(),
-      presentacion: singleProduct.presentacion.trim() || '-',
-      precio: parseFloat(singleProduct.precio) || 0,
-      disponible: singleProduct.disponible,
-    };
+    const rawId = singleProduct.id_medicamento.trim();
+    const idMedicamento = /^\d+$/.test(rawId) ? Number(rawId) : NaN;
+    if (!Number.isSafeInteger(idMedicamento) || idMedicamento <= 0 || idMedicamento > MAX_INT4) {
+      setSingleError('El ID de medicamento debe ser un entero positivo válido.');
+      return;
+    }
 
-    // Puedes guardarlo directo en API o añadirlo a la tabla de previsualización:
-    setBulkProducts((prev) => [...prev, newProduct]);
+    const stockCheck = validateStockInput(singleProduct.stock_disponible);
+    if (!stockCheck.ok) {
+      setSingleError(stockCheck.error);
+      return;
+    }
 
-    // Limpiar formulario
+    const priceCheck = validatePriceInput(singleProduct.precio_venta, {
+      allowDecimalComma: true,
+    });
+    if (!priceCheck.ok) {
+      setSingleError(priceCheck.error);
+      return;
+    }
+
+    const alreadyInQueue = queueItemsRef.current.some(
+      (item) => item.id_medicamento === idMedicamento
+    );
+    if (!alreadyInQueue && queueItemsRef.current.length >= MAX_CSV_ROWS) {
+      setSingleError(`Se alcanzó el límite máximo de ${MAX_CSV_ROWS} ítems por lote.`);
+      return;
+    }
+
+    const safeName =
+      sanitizeCsvCell(singleProduct.nombre_comercial) || `Medicamento #${idMedicamento}`;
+
+    const withoutDup = queueItemsRef.current.filter(
+      (item) => item.id_medicamento !== idMedicamento
+    );
+    const nextQueue = [
+      ...withoutDup,
+      {
+        id_medicamento: idMedicamento,
+        nombre_comercial: safeName,
+        stock_disponible: stockCheck.value,
+        precio_venta: priceCheck.value,
+        source: 'manual',
+      },
+    ];
+    queueItemsRef.current = nextQueue;
+    setQueueItems(nextQueue);
+
     setSingleProduct({
-      nombre: '',
-      presentacion: '',
-      precio: '',
-      disponible: true,
+      id_medicamento: '',
+      nombre_comercial: '',
+      stock_disponible: '1',
+      precio_venta: '',
     });
   };
 
@@ -177,74 +296,148 @@ export default function LoadStockView() {
     <VStack align="stretch" gap={6}>
       {/* Encabezados de la vista */}
       <Box>
-        <Heading size="lg" color="gray.800" mb={1}>
+        <Heading as="h1" size="lg" color="gray.900" mb={1}>
           Cargar Inventario
         </Heading>
-        <Text color="gray.600" fontSize="sm">
-          Importa productos de forma masiva mediante archivo Excel/CSV o agrégalos individualmente.
+        <Text color="gray.500" fontSize="sm">
+          Importa medicamentos de forma masiva con archivo CSV (UTF-8, máximo 2 MB y {MAX_CSV_ROWS} filas) o agrégalos individualmente antes de guardar.
         </Text>
       </Box>
 
-      {/* CARD 1 (Más grande): Carga Masiva + Tabla + Botón Guardar */}
+      {(!idSucursal || !isSucursalActive) && (
+        <Box
+          role="alert"
+          bg="status.warningBg"
+          border="1px solid"
+          borderColor="status.warningBorder"
+          borderRadius="xl"
+          p={4}
+        >
+          <Text fontSize="sm" fontWeight="600" color="status.warningFg">
+            {!idSucursal
+              ? 'Tu cuenta no tiene una sucursal asociada para cargar inventario.'
+              : `La sucursal ${activeSucursal.nombre_sucursal} está cerrada; actívala antes de guardar stock.`}
+          </Text>
+        </Box>
+      )}
+
+      {statusBanner && (
+        <Flex
+          role="alert"
+          bg={statusBanner.type === 'success' ? 'status.successBg' : 'status.dangerBg'}
+          border="1px solid"
+          borderColor={statusBanner.type === 'success' ? 'status.successBorder' : 'status.dangerBorder'}
+          borderRadius="xl"
+          px={5}
+          py={3.5}
+          align="center"
+          justify="space-between"
+          gap={4}
+          wrap="wrap"
+        >
+          <Text
+            fontSize="sm"
+            fontWeight="500"
+            color={statusBanner.type === 'success' ? 'status.successFgStrong' : 'status.dangerFg'}
+          >
+            {statusBanner.text}
+          </Text>
+          {statusBanner.type === 'success' && (
+            <Button
+              size="xs"
+              bg="brand.solid"
+              color="white"
+              _hover={{ bg: 'brand.solidHover' }}
+              onClick={() => navigate('/stock')}
+            >
+              Ver Mi Stock
+            </Button>
+          )}
+        </Flex>
+      )}
+
+      {/* CARD 1: Carga Masiva CSV + Tabla + Botón Guardar */}
       <Box
+        ref={bulkSectionRef}
         bg="white"
         p={6}
         borderRadius="xl"
-        border="1px solid"
-        borderColor="gray.200"
+        border={requestedMode === 'bulk' ? '2px solid' : '1px solid'}
+        borderColor={requestedMode === 'bulk' ? 'brand.solid' : 'gray.200'}
         shadow="sm"
       >
-        <VStack align="stretch" gap={6}>
-
-          {/* Contenedor Row: Recuadro Discontinuo (Drag & Drop) + Botón Descargar Plantilla */}
+        <VStack align="stretch" gap={5}>
           <Flex
             direction={{ base: 'column', lg: 'row' }}
             gap={4}
             align={{ base: 'stretch', lg: 'center' }}
           >
-            {/* Zona Drag & Drop */}
+            {/* Zona Drag & Drop (operable también por teclado) */}
             <Flex
+              role="button"
+              tabIndex={isSavingBulk ? -1 : 0}
+              aria-label="Seleccionar o arrastrar archivo CSV de inventario"
+              aria-disabled={isSavingBulk}
               flex="1"
               direction="column"
               align="center"
               justify="center"
               p={8}
               border="2px dashed"
-              borderColor={isDragging ? 'teal.500' : 'gray.300'}
-              bg={isDragging ? 'teal.50' : 'gray.50'}
+              borderColor={isDragging ? 'brand.solid' : 'gray.300'}
+              bg={isDragging ? 'brand.infoBg' : 'app.canvas'}
               borderRadius="lg"
-              cursor="pointer"
+              cursor={isSavingBulk ? 'not-allowed' : 'pointer'}
+              opacity={isSavingBulk ? 0.6 : 1}
               transition="all 0.2s"
-              _hover={{ borderColor: 'teal.400', bg: 'teal.50/40' }}
+              _hover={isSavingBulk ? undefined : { borderColor: 'brand.solid', bg: 'brand.surface' }}
+              _focusVisible={{ outline: '2px solid', outlineColor: 'brand.solid', outlineOffset: '2px' }}
+              onDragEnter={handleDragEnter}
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                if (!isSavingBulk) fileInputRef.current?.click();
+              }}
+              onKeyDown={(e) => {
+                if (!isSavingBulk && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
             >
               <Input
                 ref={fileInputRef}
                 type="file"
-                accept=".csv,.xlsx,.xls"
+                accept=".csv,text/csv"
                 display="none"
+                disabled={isSavingBulk}
+                onClick={(e) => e.stopPropagation()}
                 onChange={handleFileChange}
               />
-              <Box as={FiUploadCloud} boxSize="32px" color="teal.500" mb={2} />
-              <Text fontWeight="medium" color="gray.700" textAlign="center">
+              <Icon boxSize="32px" color="brand.solid" mb={2}>
+                <FiUploadCloud />
+              </Icon>
+              <Text fontWeight="600" color="gray.700" textAlign="center" fontSize="sm">
                 {fileName
                   ? `Archivo cargado: ${fileName}`
-                  : 'Arrastra y suelta aquí tu Excel o CSV de productos'}
+                  : 'Arrastra y suelta aquí tu archivo CSV de medicamentos'}
               </Text>
               <Text fontSize="xs" color="gray.500" mt={1}>
-                o haz clic para explorar en tu equipo (.csv, .xlsx)
+                Solo formato .csv (UTF-8, separador coma o punto y coma, máx. 2 MB)
               </Text>
             </Flex>
 
             {/* Botón Descargar Plantilla CSV AVI */}
             <Flex justify={{ base: 'flex-start', lg: 'flex-end' }}>
               <Button
+                type="button"
                 variant="outline"
-                colorPalette="teal"
+                borderColor="brand.solid"
+                color="brand.solid"
+                _hover={{ bg: 'brand.infoBg' }}
                 size="md"
+                disabled={isSavingBulk}
                 onClick={handleDownloadTemplate}
               >
                 <FiDownload />
@@ -253,55 +446,82 @@ export default function LoadStockView() {
             </Flex>
           </Flex>
 
-          {/* Tabla de productos cargados */}
-          <Box
-            border="1px solid"
-            borderColor="gray.200"
-            borderRadius="lg"
-            overflowX="auto"
-          >
+          {parseErrors.length > 0 && (
+            <Box
+              role="alert"
+              bg="status.dangerBg"
+              border="1px solid"
+              borderColor="status.dangerBorder"
+              borderRadius="lg"
+              p={4}
+            >
+              <Text fontSize="xs" fontWeight="700" color="status.dangerFg" mb={1.5}>
+                Se detectaron observaciones al leer el archivo:
+              </Text>
+              <VStack align="stretch" gap={1}>
+                {parseErrors.slice(0, 10).map((err, idx) => (
+                  <Text key={idx} fontSize="xs" color="status.dangerFgStrong">
+                    • {err}
+                  </Text>
+                ))}
+                {parseErrors.length > 10 && (
+                  <Text fontSize="xs" color="status.dangerFgStrong" fontWeight="600">
+                    ... y {parseErrors.length - 10} observaciones adicionales.
+                  </Text>
+                )}
+              </VStack>
+            </Box>
+          )}
+
+          {/* Tabla de productos en cola */}
+          <Box border="1px solid" borderColor="gray.200" borderRadius="lg" overflowX="auto">
             <Table.Root size="sm" variant="line">
-              <Table.Header bg="gray.50">
+              <Table.Header bg="app.canvas">
                 <Table.Row>
-                  <Table.ColumnHeader>Nombre</Table.ColumnHeader>
-                  <Table.ColumnHeader>Presentación</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="end">Precio</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="center">Disponible</Table.ColumnHeader>
+                  <Table.ColumnHeader>ID Med.</Table.ColumnHeader>
+                  <Table.ColumnHeader>Medicamento</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="end">Stock</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="end">Precio $</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="center">Estado</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="center" w="60px">
                     Acción
                   </Table.ColumnHeader>
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {bulkProducts.length === 0 ? (
+                {queueItems.length === 0 ? (
                   <Table.Row>
-                    <Table.Cell colSpan={5} textAlign="center" py={8} color="gray.400">
-                      Aún no hay productos cargados. Sube un archivo o agrega uno abajo.
+                    <Table.Cell colSpan={6} textAlign="center" py={8} color="gray.400">
+                      Aún no hay medicamentos en la cola. Sube un CSV o agrega uno manualmente abajo.
                     </Table.Cell>
                   </Table.Row>
                 ) : (
-                  bulkProducts.map((prod) => (
-                    <Table.Row key={prod.id}>
-                      <Table.Cell fontWeight="medium">{prod.nombre}</Table.Cell>
-                      <Table.Cell>{prod.presentacion}</Table.Cell>
+                  queueItems.map((prod) => (
+                    <Table.Row key={prod.id_medicamento}>
+                      <Table.Cell fontWeight="600" color="gray.700">
+                        #{prod.id_medicamento}
+                      </Table.Cell>
+                      <Table.Cell fontWeight="500">{prod.nombre_comercial}</Table.Cell>
+                      <Table.Cell textAlign="end">{prod.stock_disponible}</Table.Cell>
                       <Table.Cell textAlign="end">
-                        ${Number(prod.precio).toFixed(2)}
+                        ${Number(prod.precio_venta).toFixed(2)}
                       </Table.Cell>
                       <Table.Cell textAlign="center">
                         <Badge
-                          colorPalette={prod.disponible ? 'green' : 'red'}
+                          colorPalette={prod.stock_disponible > 0 ? 'green' : 'red'}
                           variant="subtle"
                         >
-                          {prod.disponible ? 'Sí' : 'No'}
+                          {prod.stock_disponible > 0 ? 'Disponible' : 'Agotado'}
                         </Badge>
                       </Table.Cell>
                       <Table.Cell textAlign="center">
                         <IconButton
-                          aria-label="Eliminar fila"
+                          aria-label={`Eliminar medicamento #${prod.id_medicamento}`}
                           size="xs"
                           variant="ghost"
                           colorPalette="red"
-                          onClick={() => handleRemoveBulkRow(prod.id)}
+                          disabled={isSavingBulk}
+                          onClick={() => handleRemoveRow(prod.id_medicamento)}
                         >
                           <FiTrash2 />
                         </IconButton>
@@ -313,118 +533,136 @@ export default function LoadStockView() {
             </Table.Root>
           </Box>
 
-          {/* Esquina inferior derecha: Botón Guardar en sistema */}
+          {/* Botón Guardar en sistema */}
           <Flex justify="flex-end">
             <Button
-              colorPalette="teal"
+              bg="brand.solid"
+              color="white"
+              _hover={{ bg: 'brand.solidHover' }}
               size="md"
-              disabled={bulkProducts.length === 0}
+              disabled={queueItems.length === 0 || isSavingBulk || !idSucursal || !isSucursalActive}
               loading={isSavingBulk}
               onClick={handleSaveBulkProducts}
             >
               <FiCheckCircle />
-              Guardar productos en sistema ({bulkProducts.length})
+              Guardar medicamentos en sistema ({queueItems.length})
             </Button>
           </Flex>
         </VStack>
       </Box>
 
-      {/* CARD 2 (Más pequeña): Agregar producto uno por uno */}
+      {/* CARD 2: Agregar medicamento individual */}
       <Box
+        ref={singleSectionRef}
         bg="white"
         p={5}
         borderRadius="xl"
-        border="1px solid"
-        borderColor="gray.200"
+        border={requestedMode === 'single' ? '2px solid' : '1px solid'}
+        borderColor={requestedMode === 'single' ? 'brand.solid' : 'gray.200'}
         shadow="sm"
       >
         <VStack align="stretch" gap={4}>
-          <Heading size="sm" color="gray.800">
-            Agregar Producto Individual
+          <Heading as="h2" size="sm" color="gray.800">
+            Agregar Medicamento Individual
           </Heading>
 
-          <form onSubmit={handleAddSingleProduct}>
+          <Box as="form" onSubmit={handleAddSingleProduct}>
             <Flex
               direction={{ base: 'column', md: 'row' }}
               gap={3}
               align={{ base: 'stretch', md: 'flex-end' }}
             >
-              {/* Nombre */}
-              <Box flex="2">
-                <Text fontSize="xs" fontWeight="medium" color="gray.600" mb={1}>
-                  Nombre
-                </Text>
+              <Field.Root flex="0.9" required>
+                <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
+                  ID Medicamento
+                </Field.Label>
                 <Input
+                  ref={singleMedInputRef}
                   size="sm"
-                  placeholder="Ej. Harina de Maíz"
-                  value={singleProduct.nombre}
+                  type="number"
+                  min={1}
+                  step={1}
+                  placeholder="Ej. 1"
+                  disabled={isSavingBulk}
+                  value={singleProduct.id_medicamento}
                   onChange={(e) =>
-                    setSingleProduct({ ...singleProduct, nombre: e.target.value })
-                  }
-                  required
-                />
-              </Box>
-
-              {/* Presentación */}
-              <Box flex="1.5">
-                <Text fontSize="xs" fontWeight="medium" color="gray.600" mb={1}>
-                  Presentación
-                </Text>
-                <Input
-                  size="sm"
-                  placeholder="Ej. 1 kg / Caja x12"
-                  value={singleProduct.presentacion}
-                  onChange={(e) =>
-                    setSingleProduct({ ...singleProduct, presentacion: e.target.value })
+                    setSingleProduct({ ...singleProduct, id_medicamento: e.target.value })
                   }
                 />
-              </Box>
+              </Field.Root>
 
-              {/* Precio */}
-              <Box flex="1">
-                <Text fontSize="xs" fontWeight="medium" color="gray.600" mb={1}>
-                  Precio
-                </Text>
+              <Field.Root flex="2">
+                <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
+                  Nombre comercial (referencia)
+                </Field.Label>
+                <Input
+                  size="sm"
+                  maxLength={150}
+                  placeholder="Ej. Acetaminofén 500mg"
+                  disabled={isSavingBulk}
+                  value={singleProduct.nombre_comercial}
+                  onChange={(e) =>
+                    setSingleProduct({ ...singleProduct, nombre_comercial: e.target.value })
+                  }
+                />
+              </Field.Root>
+
+              <Field.Root flex="0.9" required>
+                <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
+                  Stock
+                </Field.Label>
+                <Input
+                  size="sm"
+                  type="number"
+                  min={0}
+                  step={1}
+                  placeholder="0"
+                  disabled={isSavingBulk}
+                  value={singleProduct.stock_disponible}
+                  onChange={(e) =>
+                    setSingleProduct({ ...singleProduct, stock_disponible: e.target.value })
+                  }
+                />
+              </Field.Root>
+
+              <Field.Root flex="1" required>
+                <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
+                  Precio ($)
+                </Field.Label>
                 <Input
                   size="sm"
                   type="number"
                   step="0.01"
                   min="0"
                   placeholder="0.00"
-                  value={singleProduct.precio}
+                  disabled={isSavingBulk}
+                  value={singleProduct.precio_venta}
                   onChange={(e) =>
-                    setSingleProduct({ ...singleProduct, precio: e.target.value })
+                    setSingleProduct({ ...singleProduct, precio_venta: e.target.value })
                   }
-                  required
                 />
-              </Box>
+              </Field.Root>
 
-              {/* Disponible (Switch) */}
-              <HStack pb={1} px={2} justify="space-between">
-                <Text fontSize="xs" fontWeight="medium" color="gray.600">
-                  Disponible
-                </Text>
-                <Switch.Root
-                  colorPalette="teal"
-                  checked={singleProduct.disponible}
-                  onCheckedChange={(e) =>
-                    setSingleProduct({ ...singleProduct, disponible: e.checked })
-                  }
-                >
-                  <Switch.HiddenInput />
-                  <Switch.Control>
-                    <Switch.Thumb />
-                  </Switch.Control>
-                </Switch.Root>
-              </HStack>
-
-              {/* Botón + Agregar */}
-              <Button type="submit" size="sm" colorPalette="teal" px={5}>
+              <Button
+                type="submit"
+                size="sm"
+                bg="brand.solid"
+                color="white"
+                _hover={{ bg: 'brand.solidHover' }}
+                px={5}
+                disabled={isSavingBulk}
+              >
                 <FiPlus />
-                Agregar
+                Agregar a la cola
               </Button>
             </Flex>
-          </form>
+
+            {singleError && (
+              <Text role="alert" fontSize="xs" color="red.600" mt={2.5}>
+                {singleError}
+              </Text>
+            )}
+          </Box>
         </VStack>
       </Box>
     </VStack>

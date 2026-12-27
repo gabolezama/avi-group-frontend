@@ -1,13 +1,13 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   Box,
+  Button,
   Flex,
   VStack,
   HStack,
   Text,
   Icon,
   Switch,
-  IconButton,
   Separator,
 } from '@chakra-ui/react';
 import {
@@ -17,9 +17,11 @@ import {
   FiMessageSquare,
   FiClock,
   FiPlus,
+  FiLogOut,
 } from 'react-icons/fi';
-import { RiRobot2Line } from 'react-icons/ri';
-import { Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate } from 'react-router';
+import { useAuth } from '../../context/authContext';
+import { farmaciaApi } from '../../services/api';
 
 const NAV_ITEMS = [
   { label: 'Mi Panel Principal', path: '/main', icon: FiGrid },
@@ -29,18 +31,71 @@ const NAV_ITEMS = [
   { label: 'Perfil y Horarios', path: '/profile', icon: FiClock },
 ];
 
-export const DashboardLayout = ({
-  children,
-  activePath = '/mi-stock',
-  breadcrumb = 'Mi establecimiento  /  Farmacia Central',
-}) => {
+const ROLE_LABELS = {
+  PHARMACY_ADMIN: 'Administrador de farmacia',
+  ADMIN: 'Administrador',
+  DOCTOR: 'Médico',
+  PATIENT: 'Paciente',
+};
+
+export const DashboardLayout = () => {
   const navigate = useNavigate();
-  const [isStoreOpen, setIsStoreOpen] = useState(true);
+  const {
+    user,
+    farmacia,
+    sucursales,
+    activeSucursal,
+    setSelectedSucursalId,
+    logout,
+    updateSucursalInState,
+  } = useAuth();
+
+  const [isTogglingStore, setIsTogglingStore] = useState(false);
+  const [toggleError, setToggleError] = useState('');
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const establishmentName = farmacia?.nombre || user?.nombre || 'Mi establecimiento';
+  const roleLabel = ROLE_LABELS[user?.role] || user?.role || 'Usuario';
+  const isStoreOpen = Boolean(activeSucursal?.activo);
+
+  const breadcrumb = activeSucursal
+    ? `${establishmentName}  /  ${activeSucursal.nombre_sucursal}`
+    : establishmentName;
+
+  const handleToggleStore = async (checked) => {
+    if (!activeSucursal || isTogglingStore) return;
+    setToggleError('');
+    setIsTogglingStore(true);
+    try {
+      const res = await farmaciaApi.updateSucursal(activeSucursal.id_sucursal, {
+        activo: checked,
+      });
+      if (res?.sucursal) {
+        updateSucursalInState(res.sucursal);
+      }
+    } catch (err) {
+      setToggleError(err?.message || 'No se pudo actualizar el estado de la sucursal.');
+    } finally {
+      setIsTogglingStore(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await logout();
+      navigate('/login', { replace: true });
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
 
   return (
-    <Flex minH="100vh" bg="#F8FAFC">
+    <Flex minH="100vh" bg="app.canvas">
       {/* SIDEBAR */}
       <Flex
+        as="aside"
         direction="column"
         justify="space-between"
         w="250px"
@@ -54,7 +109,7 @@ export const DashboardLayout = ({
         <Box>
           {/* Logo AVI */}
           <HStack gap={2.5} px={2} mb={7}>
-            <Icon color="#1B75E8" boxSize={7}>
+            <Icon color="brand.solid" boxSize={7}>
               <FiPlus strokeWidth={3.5} />
             </Icon>
             <Text fontSize="2xl" fontWeight="800" color="gray.900" letterSpacing="tight">
@@ -64,37 +119,68 @@ export const DashboardLayout = ({
 
           {/* Info Establecimiento */}
           <Box px={2} mb={6}>
-            <Text fontWeight="700" fontSize="sm" color="gray.800">
-              Farmacia Central
+            <Text fontWeight="700" fontSize="sm" color="gray.800" lineClamp={1}>
+              {establishmentName}
             </Text>
             <Text fontSize="xs" color="gray.500">
-              Portal del establecimiento
+              {activeSucursal?.nombre_sucursal || 'Portal del establecimiento'}
             </Text>
+
+            {sucursales.length > 1 && (
+              <Box mt={2.5}>
+                <Box
+                  as="select"
+                  aria-label="Seleccionar sucursal"
+                  w="100%"
+                  px={2.5}
+                  py={1.5}
+                  fontSize="xs"
+                  bg="app.canvas"
+                  border="1px solid"
+                  borderColor="gray.200"
+                  borderRadius="md"
+                  color="gray.700"
+                  value={activeSucursal?.id_sucursal ?? ''}
+                  onChange={(e) => setSelectedSucursalId(Number(e.target.value))}
+                >
+                  {sucursales.map((s) => (
+                    <option key={s.id_sucursal} value={s.id_sucursal}>
+                      {s.nombre_sucursal}
+                    </option>
+                  ))}
+                </Box>
+              </Box>
+            )}
           </Box>
 
           {/* Navegación */}
-          <VStack gap={1} align="stretch">
+          <VStack as="nav" aria-label="Navegación principal" gap={1} align="stretch">
             {NAV_ITEMS.map((item) => {
-              const isActive = activePath === item.path;
               const ItemIcon = item.icon;
               return (
-                <HStack
+                <NavLink
                   key={item.path}
-                  px={3}
-                  py={2.5}
-                  borderRadius="lg"
-                  cursor="pointer"
-                  bg={isActive ? '#EBF4FF' : 'transparent'}
-                  color={isActive ? '#1B75E8' : 'gray.600'}
-                  fontWeight={isActive ? '600' : '500'}
-                  _hover={{ bg: isActive ? '#EBF4FF' : 'gray.50' }}
-                  onClick={() => navigate(item.path)}
+                  to={item.path}
+                  end
+                  style={{ textDecoration: 'none' }}
                 >
-                  <Icon boxSize={4}>
-                    <ItemIcon />
-                  </Icon>
-                  <Text fontSize="sm">{item.label}</Text>
-                </HStack>
+                  {({ isActive }) => (
+                    <HStack
+                      px={3}
+                      py={2.5}
+                      borderRadius="lg"
+                      bg={isActive ? 'brand.subtle' : 'transparent'}
+                      color={isActive ? 'brand.solid' : 'gray.600'}
+                      fontWeight={isActive ? '600' : '500'}
+                      _hover={{ bg: isActive ? 'brand.subtle' : 'gray.50' }}
+                    >
+                      <Icon boxSize={4}>
+                        <ItemIcon />
+                      </Icon>
+                      <Text fontSize="sm">{item.label}</Text>
+                    </HStack>
+                  )}
+                </NavLink>
               );
             })}
           </VStack>
@@ -102,8 +188,8 @@ export const DashboardLayout = ({
 
         {/* Footer Sidebar */}
         <Box>
-          <Box bg="#F8FAFC" p={3.5} borderRadius="xl" mb={4}>
-            <Text fontSize="xs" fontWeight="700" color="#1B75E8" mb={1}>
+          <Box bg="app.canvas" p={3.5} borderRadius="xl" mb={4}>
+            <Text fontSize="xs" fontWeight="700" color="brand.solid" mb={1}>
               Tu espacio privado
             </Text>
             <Text fontSize="xs" color="gray.500" lineHeight="short">
@@ -111,9 +197,26 @@ export const DashboardLayout = ({
             </Text>
           </Box>
           <Separator mb={3} />
-          <Text fontSize="xs" color="gray.400" px={1}>
-            Farmacia Central - Administrador
+          <Text fontSize="xs" fontWeight="600" color="gray.700" px={1} lineClamp={1}>
+            {user?.email || establishmentName}
           </Text>
+          <Text fontSize="xs" color="gray.400" px={1} mb={3}>
+            {roleLabel}
+          </Text>
+          <Button
+            size="xs"
+            variant="outline"
+            borderColor="gray.200"
+            color="gray.700"
+            w="100%"
+            justifyContent="flex-start"
+            onClick={handleLogout}
+            loading={isLoggingOut}
+            disabled={isLoggingOut}
+          >
+            <FiLogOut />
+            Cerrar sesión
+          </Button>
         </Box>
       </Flex>
 
@@ -121,58 +224,56 @@ export const DashboardLayout = ({
       <Flex direction="column" flex="1" overflowX="hidden" position="relative">
         {/* TOPBAR VERDE */}
         <Flex
+          as="header"
           h="64px"
-          bg="#2DB83D"
+          bg="brand.accent"
           color="white"
           px={8}
           align="center"
           justify="space-between"
+          gap={4}
         >
-          <Text fontSize="sm" fontWeight="500">
+          <Text fontSize="sm" fontWeight="500" lineClamp={1}>
             {breadcrumb}
           </Text>
 
-          <HStack gap={6}>
-            <HStack gap={2.5}>
-              <Text fontSize="sm" fontWeight="600">
+          {activeSucursal && (
+            <Switch.Root
+              gap={2.5}
+              checked={isStoreOpen}
+              disabled={isTogglingStore}
+              onCheckedChange={(e) => handleToggleStore(e.checked)}
+            >
+              <Switch.HiddenInput />
+              <Switch.Label fontSize="sm" fontWeight="600" color="white">
                 Mi Local: {isStoreOpen ? 'Abierto' : 'Cerrado'}
-              </Text>
-              <Switch.Root
-                checked={isStoreOpen}
-                onCheckedChange={(e) => setIsStoreOpen(e.checked)}
-              >
-                <Switch.HiddenInput />
-                <Switch.Control bg={isStoreOpen ? 'white' : 'whiteAlpha.500'}>
-                  <Switch.Thumb bg="#2DB83D" />
-                </Switch.Control>
-              </Switch.Root>
-            </HStack>
-            <Text fontSize="xs" opacity={0.9}>
-              Sesión segura
-            </Text>
-          </HStack>
+              </Switch.Label>
+              <Switch.Control bg="whiteAlpha.500" _checked={{ bg: 'white' }}>
+                <Switch.Thumb bg="brand.accent" />
+              </Switch.Control>
+            </Switch.Root>
+          )}
         </Flex>
 
+        {toggleError && (
+          <Box
+            role="alert"
+            bg="status.dangerBg"
+            borderBottom="1px solid"
+            borderColor="status.dangerBorder"
+            px={8}
+            py={2}
+          >
+            <Text fontSize="xs" color="status.dangerFg">
+              {toggleError}
+            </Text>
+          </Box>
+        )}
+
         {/* ÁREA DE LA VISTA */}
-        <Box flex="1" p={8} maxW="1400px" w="100%" mx="auto">
+        <Box as="main" flex="1" p={8} maxW="1400px" w="100%" mx="auto">
           <Outlet />
         </Box>
-
-        {/* FAB BOT AVI */}
-        <IconButton
-          aria-label="Abrir Bot AVI"
-          bg="#1B75E8"
-          color="white"
-          _hover={{ bg: '#1560C4' }}
-          borderRadius="full"
-          boxSize="52px"
-          shadow="lg"
-          position="fixed"
-          bottom={6}
-          right={6}
-        >
-          <RiRobot2Line size={24} />
-        </IconButton>
       </Flex>
     </Flex>
   );
