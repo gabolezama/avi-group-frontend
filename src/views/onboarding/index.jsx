@@ -18,22 +18,24 @@ import {
 import { FiArrowUpRight, FiPlus } from 'react-icons/fi';
 import { FaMapMarkerAlt } from 'react-icons/fa';
 import { useAuth } from '../../context/authContext';
+import { useI18n } from '../../i18n/i18nContext';
 import { farmaciaApi } from '../../services/api';
 import { validateRif } from '../../utils/textSearch';
 
 const DEFAULT_SCHEDULE = [
-  { day: 'Lunes', hours: '08:00 — 20:00', closed: false },
-  { day: 'Martes', hours: '08:00 — 20:00', closed: false },
-  { day: 'Miércoles', hours: '08:00 — 20:00', closed: false },
-  { day: 'Jueves', hours: '08:00 — 20:00', closed: false },
-  { day: 'Viernes', hours: '08:00 — 20:00', closed: false },
-  { day: 'Sábado', hours: '09:00 — 18:00', closed: false },
-  { day: 'Domingo', hours: 'Cerrado', closed: true },
+  { dayKey: 'common.days.monday', hours: '08:00 — 20:00', closed: false },
+  { dayKey: 'common.days.tuesday', hours: '08:00 — 20:00', closed: false },
+  { dayKey: 'common.days.wednesday', hours: '08:00 — 20:00', closed: false },
+  { dayKey: 'common.days.thursday', hours: '08:00 — 20:00', closed: false },
+  { dayKey: 'common.days.friday', hours: '08:00 — 20:00', closed: false },
+  { dayKey: 'common.days.saturday', hours: '09:00 — 18:00', closed: false },
+  { dayKey: 'common.days.sunday', hours: null, closed: true },
 ];
 
 export function OnboardingView() {
   const navigate = useNavigate();
   const { isAuthenticated, login } = useAuth();
+  const { t, locale, setLocale, supportedLocales, resolveError } = useI18n();
 
   const [storeType, setStoreType] = useState('pharmacy');
   const [name, setName] = useState('');
@@ -41,10 +43,10 @@ export function OnboardingView() {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [branchName, setBranchName] = useState('Sucursal Principal');
+  const [branchName, setBranchName] = useState(() => t('common.mainBranchDefault'));
   const [address, setAddress] = useState('');
   const [is24Hours, setIs24Hours] = useState(false);
-  const [scheduleText, setScheduleText] = useState('Lun-Vie 08:00-20:00 · Sáb 09:00-18:00');
+  const [scheduleText, setScheduleText] = useState(() => t('common.defaultScheduleText'));
   const [latitud, setLatitud] = useState('8.2971');
   const [longitud, setLongitud] = useState('-62.7254');
   const [isEditingLocation, setIsEditingLocation] = useState(false);
@@ -64,7 +66,7 @@ export function OnboardingView() {
     const rifCheck = validateRif(rif);
     const cleanEmail = email.trim().toLowerCase();
     const cleanPhone = phone.trim();
-    const cleanBranch = branchName.trim() || 'Sucursal Principal';
+    const cleanBranch = branchName.trim() || t('common.mainBranchDefault');
     const cleanAddress = address.trim();
     const cleanLat = latitud.trim();
     const cleanLon = longitud.trim();
@@ -72,7 +74,7 @@ export function OnboardingView() {
     const lonNum = cleanLon === '' ? NaN : Number(cleanLon);
 
     if (!cleanName || cleanName.length > 150) {
-      setErrorMessage('El nombre comercial es obligatorio (máximo 150 caracteres).');
+      setErrorMessage(t('errors.validation.businessNameRequired'));
       return;
     }
     if (!rifCheck.ok) {
@@ -80,23 +82,23 @@ export function OnboardingView() {
       return;
     }
     if (!cleanEmail || cleanEmail.length > 100) {
-      setErrorMessage('Ingresa un correo electrónico válido.');
+      setErrorMessage(t('errors.validation.emailInvalid'));
       return;
     }
     if (password.length < 8 || password.length > 128) {
-      setErrorMessage('La contraseña debe tener entre 8 y 128 caracteres.');
+      setErrorMessage(t('errors.validation.passwordLength'));
       return;
     }
     if (!cleanAddress || cleanAddress.length > 500) {
-      setErrorMessage('La dirección física es obligatoria (máximo 500 caracteres).');
+      setErrorMessage(t('errors.validation.addressRequired'));
       return;
     }
     if (!Number.isFinite(latNum) || latNum < -90 || latNum > 90) {
-      setErrorMessage('La latitud debe ser un número válido entre -90 y 90.');
+      setErrorMessage(t('errors.validation.latInvalid'));
       return;
     }
     if (!Number.isFinite(lonNum) || lonNum < -180 || lonNum > 180) {
-      setErrorMessage('La longitud debe ser un número válido entre -180 y 180.');
+      setErrorMessage(t('errors.validation.lonInvalid'));
       return;
     }
 
@@ -115,7 +117,7 @@ export function OnboardingView() {
             latitud: latNum,
             longitud: lonNum,
             horario_atencion: is24Hours
-              ? '24 Horas'
+              ? t('common.hours24Value')
               : scheduleText.trim().slice(0, 100) || '08:00-20:00',
             telefono_sucursal: cleanPhone.slice(0, 30) || undefined,
           },
@@ -125,7 +127,7 @@ export function OnboardingView() {
       await login(cleanEmail, password);
       navigate('/main', { replace: true });
     } catch (err) {
-      setErrorMessage(err?.message || 'No se pudo completar el registro del establecimiento.');
+      setErrorMessage(resolveError(err, 'notifications.onboarding.failed'));
     } finally {
       setIsSubmitting(false);
     }
@@ -149,22 +151,42 @@ export function OnboardingView() {
             <FiPlus strokeWidth={3.5} />
           </Icon>
           <Text fontSize="xl" fontWeight="800" color="gray.900" letterSpacing="tight">
-            AVI
+            {t('common.brandName')}
           </Text>
         </HStack>
 
         <Text fontSize="sm" color="gray.500" display={{ base: 'none', sm: 'block' }}>
-          Asistente Virtual Integrado
+          {t('common.brandFullName')}
         </Text>
 
         <HStack gap={4}>
           <Text fontSize="xs" color="gray.500">
-            Registro del establecimiento ·{' '}
+            {t('onboarding.stepPrefix')}{' '}
             <Text as="span" fontWeight="700" color="gray.800">
               01
             </Text>{' '}
             / 01
           </Text>
+          <Box
+            as="select"
+            aria-label={t('common.languageLabel')}
+            px={2}
+            py={1}
+            fontSize="xs"
+            bg="app.canvas"
+            border="1px solid"
+            borderColor="gray.200"
+            borderRadius="md"
+            color="gray.700"
+            value={locale}
+            onChange={(e) => setLocale(e.target.value)}
+          >
+            {supportedLocales.map((code) => (
+              <option key={code} value={code}>
+                {t(`common.languages.${code}`)}
+              </option>
+            ))}
+          </Box>
           <Box
             as={Link}
             to="/login"
@@ -174,7 +196,7 @@ export function OnboardingView() {
             textDecoration="none"
             _hover={{ textDecoration: 'underline' }}
           >
-            Iniciar sesión
+            {t('onboarding.loginLink')}
           </Box>
         </HStack>
       </Flex>
@@ -199,10 +221,10 @@ export function OnboardingView() {
         >
           <Box>
             <Heading as="h1" size="lg" color="gray.900" fontWeight="700" mb={1}>
-              Tu establecimiento, conectado.
+              {t('onboarding.title')}
             </Heading>
             <Text fontSize="sm" color="gray.500">
-              Registra tu farmacia para activar tu portal privado de inventario y horarios.
+              {t('onboarding.subtitle')}
             </Text>
           </Box>
 
@@ -217,7 +239,7 @@ export function OnboardingView() {
             fontWeight="700"
           >
             <Text>01</Text>
-            <Text fontWeight="600">Alta del establecimiento</Text>
+            <Text fontWeight="600">{t('onboarding.stepBadge')}</Text>
           </HStack>
         </Flex>
 
@@ -243,17 +265,17 @@ export function OnboardingView() {
           <Box bg="white" borderRadius="xl" border="1px solid" borderColor="gray.200" p={6}>
             <Flex justify="space-between" align="baseline" mb={5} wrap="wrap" gap={2}>
               <Text fontWeight="700" fontSize="md" color="gray.900">
-                Información de mi local
+                {t('onboarding.businessInfoTitle')}
               </Text>
               <Text fontSize="xs" color="gray.400">
-                Campos marcados con * son obligatorios
+                {t('onboarding.requiredHint')}
               </Text>
             </Flex>
 
             {/* Tipo de establecimiento */}
             <Box mb={5}>
               <Text fontSize="xs" fontWeight="600" color="gray.600" mb={2}>
-                Tipo de establecimiento
+                {t('onboarding.storeTypeLabel')}
               </Text>
               <Grid templateColumns={{ base: '1fr', sm: '1fr 1fr' }} gap={3}>
                 <Button
@@ -278,7 +300,7 @@ export function OnboardingView() {
                       fontWeight="600"
                       color={storeType === 'pharmacy' ? 'brand.solid' : 'gray.600'}
                     >
-                      Farmacia
+                      {t('onboarding.storeTypePharmacy')}
                     </Text>
                   </HStack>
                   <Box
@@ -305,7 +327,7 @@ export function OnboardingView() {
                   disabled
                 >
                   <Text fontSize="sm" fontWeight="500" color="gray.400">
-                    Laboratorio Clínico (próximamente)
+                    {t('onboarding.storeTypeLabSoon')}
                   </Text>
                 </Button>
               </Grid>
@@ -314,13 +336,13 @@ export function OnboardingView() {
             <Grid templateColumns={{ base: '1fr', sm: '1fr 1fr' }} gap={4} mb={4}>
               <Field.Root required>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                  Nombre comercial
+                  {t('onboarding.nameLabel')}
                 </Field.Label>
                 <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   maxLength={150}
-                  placeholder="Ej. Farmacia Salud Guayana"
+                  placeholder={t('onboarding.namePlaceholder')}
                   borderColor="gray.200"
                   borderRadius="lg"
                   fontSize="sm"
@@ -329,13 +351,13 @@ export function OnboardingView() {
 
               <Field.Root required>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                  RIF / Identificación fiscal
+                  {t('onboarding.rifLabel')}
                 </Field.Label>
                 <Input
                   value={rif}
                   onChange={(e) => setRif(e.target.value)}
                   maxLength={30}
-                  placeholder="J-12345678-9"
+                  placeholder={t('onboarding.rifPlaceholder')}
                   borderColor="gray.200"
                   borderRadius="lg"
                   fontSize="sm"
@@ -344,13 +366,13 @@ export function OnboardingView() {
 
               <Field.Root>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                  WhatsApp / Teléfono
+                  {t('onboarding.phoneLabel')}
                 </Field.Label>
                 <Input
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   maxLength={50}
-                  placeholder="+58 412 555 0123"
+                  placeholder={t('onboarding.phonePlaceholder')}
                   borderColor="gray.200"
                   borderRadius="lg"
                   fontSize="sm"
@@ -359,14 +381,14 @@ export function OnboardingView() {
 
               <Field.Root required>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                  Correo del establecimiento
+                  {t('onboarding.emailLabel')}
                 </Field.Label>
                 <Input
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   maxLength={100}
-                  placeholder="contacto@tufarmacia.com"
+                  placeholder={t('onboarding.emailPlaceholder')}
                   borderColor="gray.200"
                   borderRadius="lg"
                   fontSize="sm"
@@ -375,7 +397,7 @@ export function OnboardingView() {
 
               <Field.Root required>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                  Contraseña de acceso
+                  {t('onboarding.passwordLabel')}
                 </Field.Label>
                 <Input
                   type="password"
@@ -384,7 +406,7 @@ export function OnboardingView() {
                   onChange={(e) => setPassword(e.target.value)}
                   minLength={8}
                   maxLength={128}
-                  placeholder="Mínimo 8 caracteres"
+                  placeholder={t('onboarding.passwordPlaceholder')}
                   borderColor="gray.200"
                   borderRadius="lg"
                   fontSize="sm"
@@ -393,13 +415,13 @@ export function OnboardingView() {
 
               <Field.Root required>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                  Nombre de sucursal inicial
+                  {t('onboarding.branchNameLabel')}
                 </Field.Label>
                 <Input
                   value={branchName}
                   onChange={(e) => setBranchName(e.target.value)}
                   maxLength={150}
-                  placeholder="Sucursal Principal"
+                  placeholder={t('onboarding.branchNamePlaceholder')}
                   borderColor="gray.200"
                   borderRadius="lg"
                   fontSize="sm"
@@ -409,13 +431,13 @@ export function OnboardingView() {
 
             <Field.Root required mb={5}>
               <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                Dirección física
+                {t('onboarding.addressLabel')}
               </Field.Label>
               <Input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 maxLength={500}
-                placeholder="Av. Principal, local 12, Ciudad Guayana"
+                placeholder={t('onboarding.addressPlaceholder')}
                 borderColor="gray.200"
                 borderRadius="lg"
                 fontSize="sm"
@@ -426,10 +448,10 @@ export function OnboardingView() {
 
             <Box bg="brand.infoBg" borderRadius="xl" p={4}>
               <Text fontSize="xs" fontWeight="700" color="brand.solid" mb={1}>
-                Un portal que pertenece solo a tu local
+                {t('onboarding.privacyTitle')}
               </Text>
               <Text fontSize="xs" color="gray.500" lineHeight="tall">
-                Tu inventario y tu configuración están aislados por establecimiento. Tras verificar tu RIF, los datos fiscales quedarán protegidos.
+                {t('onboarding.privacyDescription')}
               </Text>
             </Box>
           </Box>
@@ -438,10 +460,10 @@ export function OnboardingView() {
           <Box bg="white" borderRadius="xl" border="1px solid" borderColor="gray.200" p={6}>
             <Flex justify="space-between" align="center" mb={4}>
               <Text fontWeight="700" fontSize="md" color="gray.900">
-                Ubicación de mi local
+                {t('onboarding.locationTitle')}
               </Text>
               <Text fontSize="xs" fontWeight="600" color="brand.solid">
-                Un único pin privado
+                {t('onboarding.privatePinBadge')}
               </Text>
             </Flex>
 
@@ -483,7 +505,7 @@ export function OnboardingView() {
                 color="brand.solid"
                 onClick={() => setIsEditingLocation((prev) => !prev)}
               >
-                {isEditingLocation ? 'Ocultar coordenadas' : 'Ajustar ubicación'}{' '}
+                {isEditingLocation ? t('onboarding.hideCoords') : t('onboarding.adjustLocation')}{' '}
                 <FiArrowUpRight />
               </Button>
             </Flex>
@@ -492,7 +514,7 @@ export function OnboardingView() {
               <Grid templateColumns="1fr 1fr" gap={3} mb={5}>
                 <Field.Root>
                   <Field.Label fontSize="xs" color="gray.600">
-                    Latitud
+                    {t('onboarding.latLabel')}
                   </Field.Label>
                   <Input
                     size="sm"
@@ -506,7 +528,7 @@ export function OnboardingView() {
                 </Field.Root>
                 <Field.Root>
                   <Field.Label fontSize="xs" color="gray.600">
-                    Longitud
+                    {t('onboarding.lonLabel')}
                   </Field.Label>
                   <Input
                     size="sm"
@@ -523,7 +545,7 @@ export function OnboardingView() {
 
             <Flex justify="space-between" align="center" mb={3}>
               <Text fontWeight="700" fontSize="sm" color="gray.900">
-                Horario semanal
+                {t('onboarding.weeklyScheduleTitle')}
               </Text>
 
               <Switch.Root
@@ -534,7 +556,7 @@ export function OnboardingView() {
               >
                 <Switch.HiddenInput />
                 <Switch.Label fontSize="xs" color="gray.500">
-                  24 Horas / De Turno
+                  {t('onboarding.hours24Label')}
                 </Switch.Label>
                 <Switch.Control>
                   <Switch.Thumb />
@@ -545,7 +567,7 @@ export function OnboardingView() {
             {!is24Hours && (
               <Field.Root mb={3}>
                 <Field.Label fontSize="xs" color="gray.600">
-                  Resumen de horario de atención
+                  {t('onboarding.scheduleSummaryLabel')}
                 </Field.Label>
                 <Input
                   size="sm"
@@ -560,15 +582,15 @@ export function OnboardingView() {
               {DEFAULT_SCHEDULE.map((item) => {
                 const isClosedDay = !is24Hours && item.closed;
                 return (
-                  <Flex key={item.day} justify="space-between" align="center" fontSize="xs">
+                  <Flex key={item.dayKey} justify="space-between" align="center" fontSize="xs">
                     <Text color="gray.600" fontWeight="500">
-                      {item.day}
+                      {t(item.dayKey)}
                     </Text>
                     <Text
                       color={isClosedDay ? 'gray.400' : 'gray.800'}
                       fontWeight={isClosedDay ? '400' : '600'}
                     >
-                      {is24Hours ? '00:00 — 23:59' : item.hours}
+                      {is24Hours ? '00:00 — 23:59' : item.hours || t('common.closed')}
                     </Text>
                   </Flex>
                 );
@@ -579,7 +601,7 @@ export function OnboardingView() {
 
         <Flex justify="space-between" align="center" wrap="wrap" gap={4} mt={6}>
           <Text fontSize="xs" color="gray.400">
-            Podrás actualizar tus datos operativos en cualquier momento desde Perfil y Horarios.
+            {t('onboarding.footerNote')}
           </Text>
 
           <Button
@@ -595,7 +617,7 @@ export function OnboardingView() {
             loading={isSubmitting}
             disabled={isSubmitting}
           >
-            Guardar y Activar Mi Local
+            {t('onboarding.submitButton')}
           </Button>
         </Flex>
       </Box>

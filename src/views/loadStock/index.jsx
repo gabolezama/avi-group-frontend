@@ -22,6 +22,7 @@ import {
   FiUploadCloud,
 } from 'react-icons/fi';
 import { useAuth } from '../../context/authContext';
+import { useI18n } from '../../i18n/i18nContext';
 import { inventarioApi } from '../../services/api';
 import {
   buildPharmacyTemplateCsv,
@@ -39,6 +40,7 @@ export default function LoadStockView() {
   const [searchParams] = useSearchParams();
   const requestedMode = searchParams.get('mode');
   const { activeSucursal } = useAuth();
+  const { t, resolveError } = useI18n();
 
   // --- Estados de Carga Masiva ---
   const [queueItems, setQueueItems] = useState([]);
@@ -83,7 +85,7 @@ export default function LoadStockView() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'plantilla_inventario_AVI.csv');
+    link.setAttribute('download', t('loadStock.templateFileName'));
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -106,12 +108,12 @@ export default function LoadStockView() {
     setFileName(file.name);
     const reader = new FileReader();
     reader.onerror = () => {
-      setParseErrors(['No se pudo leer el archivo seleccionado. Intenta nuevamente.']);
+      setParseErrors([t('errors.csv.readFailed')]);
     };
     reader.onload = (event) => {
       const content = event.target?.result;
       if (typeof content !== 'string') {
-        setParseErrors(['El contenido del archivo no es texto CSV válido.']);
+        setParseErrors([t('errors.csv.invalidTextContent')]);
         return;
       }
 
@@ -135,7 +137,7 @@ export default function LoadStockView() {
       if (combined.length > MAX_CSV_ROWS) {
         setParseErrors([
           ...errors,
-          `La cola combinada supera el límite de ${MAX_CSV_ROWS} productos; se conservaron los primeros ${MAX_CSV_ROWS}.`,
+          t('errors.csv.queueTruncated', { max: MAX_CSV_ROWS }),
         ]);
       }
       queueItemsRef.current = finalItems;
@@ -215,14 +217,15 @@ export default function LoadStockView() {
       setParseErrors([]);
       setStatusBanner({
         type: 'success',
-        text: `Se guardaron ${count} productos correctamente en ${activeSucursal.nombre_sucursal}.`,
+        text: t('notifications.loadStock.batchSuccess', {
+          count,
+          branch: activeSucursal.nombre_sucursal,
+        }),
       });
     } catch (err) {
       setStatusBanner({
         type: 'error',
-        text:
-          err?.message ||
-          'No se pudo guardar el lote de inventario. Tus productos siguen en la cola.',
+        text: resolveError(err, 'notifications.loadStock.batchFailed'),
       });
     } finally {
       setIsSavingBulk(false);
@@ -239,7 +242,7 @@ export default function LoadStockView() {
     const rawId = singleProduct.id_medicamento.trim();
     const idMedicamento = /^\d+$/.test(rawId) ? Number(rawId) : NaN;
     if (!Number.isSafeInteger(idMedicamento) || idMedicamento <= 0 || idMedicamento > MAX_INT4) {
-      setSingleError('El ID de medicamento debe ser un entero positivo válido.');
+      setSingleError(t('errors.validation.medIdInvalid'));
       return;
     }
 
@@ -261,12 +264,13 @@ export default function LoadStockView() {
       (item) => item.id_medicamento === idMedicamento
     );
     if (!alreadyInQueue && queueItemsRef.current.length >= MAX_CSV_ROWS) {
-      setSingleError(`Se alcanzó el límite máximo de ${MAX_CSV_ROWS} ítems por lote.`);
+      setSingleError(t('errors.validation.batchLimitReached', { max: MAX_CSV_ROWS }));
       return;
     }
 
     const safeName =
-      sanitizeCsvCell(singleProduct.nombre_comercial) || `Medicamento #${idMedicamento}`;
+      sanitizeCsvCell(singleProduct.nombre_comercial) ||
+      t('errors.csv.defaultMedName', { id: idMedicamento });
 
     const withoutDup = queueItemsRef.current.filter(
       (item) => item.id_medicamento !== idMedicamento
@@ -297,10 +301,10 @@ export default function LoadStockView() {
       {/* Encabezados de la vista */}
       <Box>
         <Heading as="h1" size="lg" color="gray.900" mb={1}>
-          Cargar Inventario
+          {t('loadStock.title')}
         </Heading>
         <Text color="gray.500" fontSize="sm">
-          Importa medicamentos de forma masiva con archivo CSV (UTF-8, máximo 2 MB y {MAX_CSV_ROWS} filas) o agrégalos individualmente antes de guardar.
+          {t('loadStock.subtitle', { max: MAX_CSV_ROWS })}
         </Text>
       </Box>
 
@@ -315,8 +319,10 @@ export default function LoadStockView() {
         >
           <Text fontSize="sm" fontWeight="600" color="status.warningFg">
             {!idSucursal
-              ? 'Tu cuenta no tiene una sucursal asociada para cargar inventario.'
-              : `La sucursal ${activeSucursal.nombre_sucursal} está cerrada; actívala antes de guardar stock.`}
+              ? t('notifications.loadStock.noBranch')
+              : t('notifications.loadStock.branchClosed', {
+                  branch: activeSucursal.nombre_sucursal,
+                })}
           </Text>
         </Box>
       )}
@@ -350,7 +356,7 @@ export default function LoadStockView() {
               _hover={{ bg: 'brand.solidHover' }}
               onClick={() => navigate('/stock')}
             >
-              Ver Mi Stock
+              {t('loadStock.viewMyStock')}
             </Button>
           )}
         </Flex>
@@ -376,7 +382,7 @@ export default function LoadStockView() {
             <Flex
               role="button"
               tabIndex={isSavingBulk ? -1 : 0}
-              aria-label="Seleccionar o arrastrar archivo CSV de inventario"
+              aria-label={t('loadStock.dropzoneAria')}
               aria-disabled={isSavingBulk}
               flex="1"
               direction="column"
@@ -420,11 +426,11 @@ export default function LoadStockView() {
               </Icon>
               <Text fontWeight="600" color="gray.700" textAlign="center" fontSize="sm">
                 {fileName
-                  ? `Archivo cargado: ${fileName}`
-                  : 'Arrastra y suelta aquí tu archivo CSV de medicamentos'}
+                  ? t('loadStock.fileLoaded', { fileName })
+                  : t('loadStock.dropzonePrompt')}
               </Text>
               <Text fontSize="xs" color="gray.500" mt={1}>
-                Solo formato .csv (UTF-8, separador coma o punto y coma, máx. 2 MB)
+                {t('loadStock.dropzoneHint')}
               </Text>
             </Flex>
 
@@ -441,7 +447,7 @@ export default function LoadStockView() {
                 onClick={handleDownloadTemplate}
               >
                 <FiDownload />
-                Descargar plantilla CSV AVI
+                {t('loadStock.downloadTemplate')}
               </Button>
             </Flex>
           </Flex>
@@ -456,7 +462,7 @@ export default function LoadStockView() {
               p={4}
             >
               <Text fontSize="xs" fontWeight="700" color="status.dangerFg" mb={1.5}>
-                Se detectaron observaciones al leer el archivo:
+                {t('errors.csv.observationsHeading')}
               </Text>
               <VStack align="stretch" gap={1}>
                 {parseErrors.slice(0, 10).map((err, idx) => (
@@ -466,7 +472,7 @@ export default function LoadStockView() {
                 ))}
                 {parseErrors.length > 10 && (
                   <Text fontSize="xs" color="status.dangerFgStrong" fontWeight="600">
-                    ... y {parseErrors.length - 10} observaciones adicionales.
+                    {t('errors.csv.observationsMore', { count: parseErrors.length - 10 })}
                   </Text>
                 )}
               </VStack>
@@ -478,13 +484,13 @@ export default function LoadStockView() {
             <Table.Root size="sm" variant="line">
               <Table.Header bg="app.canvas">
                 <Table.Row>
-                  <Table.ColumnHeader>ID Med.</Table.ColumnHeader>
-                  <Table.ColumnHeader>Medicamento</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="end">Stock</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="end">Precio $</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="center">Estado</Table.ColumnHeader>
+                  <Table.ColumnHeader>{t('loadStock.colMedId')}</Table.ColumnHeader>
+                  <Table.ColumnHeader>{t('loadStock.colMedication')}</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="end">{t('loadStock.colStock')}</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="end">{t('loadStock.colPrice')}</Table.ColumnHeader>
+                  <Table.ColumnHeader textAlign="center">{t('loadStock.colStatus')}</Table.ColumnHeader>
                   <Table.ColumnHeader textAlign="center" w="60px">
-                    Acción
+                    {t('loadStock.colAction')}
                   </Table.ColumnHeader>
                 </Table.Row>
               </Table.Header>
@@ -492,7 +498,7 @@ export default function LoadStockView() {
                 {queueItems.length === 0 ? (
                   <Table.Row>
                     <Table.Cell colSpan={6} textAlign="center" py={8} color="gray.400">
-                      Aún no hay medicamentos en la cola. Sube un CSV o agrega uno manualmente abajo.
+                      {t('loadStock.emptyQueue')}
                     </Table.Cell>
                   </Table.Row>
                 ) : (
@@ -511,12 +517,14 @@ export default function LoadStockView() {
                           colorPalette={prod.stock_disponible > 0 ? 'green' : 'red'}
                           variant="subtle"
                         >
-                          {prod.stock_disponible > 0 ? 'Disponible' : 'Agotado'}
+                          {prod.stock_disponible > 0
+                            ? t('common.available')
+                            : t('common.outOfStock')}
                         </Badge>
                       </Table.Cell>
                       <Table.Cell textAlign="center">
                         <IconButton
-                          aria-label={`Eliminar medicamento #${prod.id_medicamento}`}
+                          aria-label={t('loadStock.removeItemAria', { id: prod.id_medicamento })}
                           size="xs"
                           variant="ghost"
                           colorPalette="red"
@@ -545,7 +553,7 @@ export default function LoadStockView() {
               onClick={handleSaveBulkProducts}
             >
               <FiCheckCircle />
-              Guardar medicamentos en sistema ({queueItems.length})
+              {t('loadStock.saveBatchButton', { count: queueItems.length })}
             </Button>
           </Flex>
         </VStack>
@@ -563,7 +571,7 @@ export default function LoadStockView() {
       >
         <VStack align="stretch" gap={4}>
           <Heading as="h2" size="sm" color="gray.800">
-            Agregar Medicamento Individual
+            {t('loadStock.singleTitle')}
           </Heading>
 
           <Box as="form" onSubmit={handleAddSingleProduct}>
@@ -574,7 +582,7 @@ export default function LoadStockView() {
             >
               <Field.Root flex="0.9" required>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                  ID Medicamento
+                  {t('loadStock.medIdLabel')}
                 </Field.Label>
                 <Input
                   ref={singleMedInputRef}
@@ -582,7 +590,7 @@ export default function LoadStockView() {
                   type="number"
                   min={1}
                   step={1}
-                  placeholder="Ej. 1"
+                  placeholder={t('loadStock.medIdPlaceholder')}
                   disabled={isSavingBulk}
                   value={singleProduct.id_medicamento}
                   onChange={(e) =>
@@ -593,12 +601,12 @@ export default function LoadStockView() {
 
               <Field.Root flex="2">
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                  Nombre comercial (referencia)
+                  {t('loadStock.commercialNameLabel')}
                 </Field.Label>
                 <Input
                   size="sm"
                   maxLength={150}
-                  placeholder="Ej. Acetaminofén 500mg"
+                  placeholder={t('loadStock.commercialNamePlaceholder')}
                   disabled={isSavingBulk}
                   value={singleProduct.nombre_comercial}
                   onChange={(e) =>
@@ -609,14 +617,14 @@ export default function LoadStockView() {
 
               <Field.Root flex="0.9" required>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                  Stock
+                  {t('loadStock.stockLabel')}
                 </Field.Label>
                 <Input
                   size="sm"
                   type="number"
                   min={0}
                   step={1}
-                  placeholder="0"
+                  placeholder={t('loadStock.stockPlaceholder')}
                   disabled={isSavingBulk}
                   value={singleProduct.stock_disponible}
                   onChange={(e) =>
@@ -627,14 +635,14 @@ export default function LoadStockView() {
 
               <Field.Root flex="1" required>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                  Precio ($)
+                  {t('loadStock.priceLabel')}
                 </Field.Label>
                 <Input
                   size="sm"
                   type="number"
                   step="0.01"
                   min="0"
-                  placeholder="0.00"
+                  placeholder={t('loadStock.pricePlaceholder')}
                   disabled={isSavingBulk}
                   value={singleProduct.precio_venta}
                   onChange={(e) =>
@@ -653,7 +661,7 @@ export default function LoadStockView() {
                 disabled={isSavingBulk}
               >
                 <FiPlus />
-                Agregar a la cola
+                {t('loadStock.addToQueueButton')}
               </Button>
             </Flex>
 

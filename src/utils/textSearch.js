@@ -1,3 +1,5 @@
+import { getActiveLocale, t } from '../i18n/index.js';
+
 const MAX_PRICE = 9_999_999_999.99;
 const MAX_STOCK = 1_000_000;
 const PRICE_PATTERN = /^\d+(?:\.\d{1,2})?$/;
@@ -15,7 +17,7 @@ export function normalizeSearchText(value) {
 export function validatePriceInput(raw, { allowDecimalComma = false } = {}) {
   const str = String(raw ?? '').trim();
   if (!str) {
-    return { ok: false, error: 'El precio es obligatorio.' };
+    return { ok: false, error: t('errors.validation.priceRequired') };
   }
 
   let normalized = str;
@@ -26,7 +28,7 @@ export function validatePriceInput(raw, { allowDecimalComma = false } = {}) {
   if (!PRICE_PATTERN.test(normalized)) {
     return {
       ok: false,
-      error: 'Ingresa un precio numérico válido (>= 0, máximo 2 decimales).',
+      error: t('errors.validation.priceInvalid'),
     };
   }
 
@@ -34,7 +36,7 @@ export function validatePriceInput(raw, { allowDecimalComma = false } = {}) {
   if (!Number.isFinite(value) || value < 0 || value > MAX_PRICE) {
     return {
       ok: false,
-      error: 'El precio está fuera del rango permitido.',
+      error: t('errors.validation.priceOutOfRange'),
     };
   }
 
@@ -44,14 +46,17 @@ export function validatePriceInput(raw, { allowDecimalComma = false } = {}) {
 export function validateStockInput(raw) {
   const str = String(raw ?? '').trim();
   if (!str || !INT_PATTERN.test(str)) {
-    return { ok: false, error: 'El stock debe ser un número entero mayor o igual a 0.' };
+    return { ok: false, error: t('errors.validation.stockInvalid') };
   }
 
   const value = Number(str);
   if (!Number.isSafeInteger(value) || value < 0 || value > MAX_STOCK) {
+    const numberLocale = getActiveLocale() === 'en' ? 'en-US' : 'es-VE';
     return {
       ok: false,
-      error: `El stock debe estar entre 0 y ${MAX_STOCK.toLocaleString('es-VE')}.`,
+      error: t('errors.validation.stockOutOfRange', {
+        max: MAX_STOCK.toLocaleString(numberLocale),
+      }),
     };
   }
 
@@ -63,7 +68,7 @@ export function validateRif(raw) {
   if (!str || str.length > 30 || !RIF_PATTERN.test(str)) {
     return {
       ok: false,
-      error: 'Ingresa un RIF válido (ej. J-12345678-9).',
+      error: t('errors.validation.rifInvalid'),
     };
   }
   return { ok: true, value: str };

@@ -1,4 +1,5 @@
 import { normalizeSearchText, validatePriceInput, validateStockInput } from './textSearch.js';
+import { t } from '../i18n/index.js';
 
 export const MAX_CSV_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_CSV_ROWS = 500;
@@ -7,26 +8,25 @@ const FORMULA_PREFIX_REGEX = /^[=+\-@]/;
 
 export function validateCsvFile(file) {
   if (!file || typeof file.name !== 'string') {
-    return { ok: false, error: 'Selecciona un archivo .csv válido.' };
+    return { ok: false, error: t('errors.csv.selectValidFile') };
   }
 
   const lowerName = file.name.trim().toLowerCase();
   if (!lowerName.endsWith('.csv')) {
     return {
       ok: false,
-      error:
-        'Formato no compatible. Sube únicamente archivos .csv (en Excel usa "Guardar como -> CSV UTF-8").',
+      error: t('errors.csv.unsupportedFormat'),
     };
   }
 
   if (typeof file.size !== 'number' || file.size <= 0) {
-    return { ok: false, error: 'El archivo CSV está vacío.' };
+    return { ok: false, error: t('errors.csv.emptyFile') };
   }
 
   if (file.size > MAX_CSV_BYTES) {
     return {
       ok: false,
-      error: 'El archivo supera el límite máximo permitido de 2 MB.',
+      error: t('errors.csv.fileTooLarge'),
     };
   }
 
@@ -144,7 +144,7 @@ function resolveColumnIndex(headers, aliases) {
 
 export function parseCsvInventory(rawText) {
   if (typeof rawText !== 'string' || !rawText.trim()) {
-    return { items: [], errors: ['El archivo CSV está vacío.'] };
+    return { items: [], errors: [t('errors.csv.emptyFile')] };
   }
 
   const cleanedText = rawText.replace(/^\uFEFF/, '');
@@ -154,7 +154,7 @@ export function parseCsvInventory(rawText) {
   if (rows.length < 2) {
     return {
       items: [],
-      errors: ['El archivo CSV debe incluir encabezados y al menos una fila de datos.'],
+      errors: [t('errors.csv.missingDataRows')],
     };
   }
 
@@ -163,7 +163,7 @@ export function parseCsvInventory(rawText) {
     return {
       items: [],
       errors: [
-        `El archivo contiene ${dataRows.length} filas y supera el límite máximo de ${MAX_CSV_ROWS} filas por lote.`,
+        t('errors.csv.tooManyRows', { count: dataRows.length, max: MAX_CSV_ROWS }),
       ],
     };
   }
@@ -177,9 +177,7 @@ export function parseCsvInventory(rawText) {
   if (idIdx === -1 || stockIdx === -1 || priceIdx === -1) {
     return {
       items: [],
-      errors: [
-        'Encabezados requeridos faltantes. Usa: id_medicamento, nombre_comercial, stock_disponible, precio_venta.',
-      ],
+      errors: [t('errors.csv.missingHeaders')],
     };
   }
 
@@ -194,29 +192,30 @@ export function parseCsvInventory(rawText) {
     const rawId = String(cols[idIdx] ?? '').trim();
     const idMedicamento = /^\d+$/.test(rawId) ? Number(rawId) : NaN;
     if (!Number.isSafeInteger(idMedicamento) || idMedicamento <= 0 || idMedicamento > MAX_INT4) {
-      errors.push(`Fila ${lineNum}: id_medicamento "${rawId}" inválido (entero positivo requerido).`);
+      errors.push(t('errors.csv.rowInvalidMedId', { line: lineNum, rawId }));
       continue;
     }
 
     if (seenIds.has(idMedicamento)) {
-      errors.push(`Fila ${lineNum}: id_medicamento ${idMedicamento} duplicado en el archivo.`);
+      errors.push(t('errors.csv.rowDuplicateMedId', { line: lineNum, id: idMedicamento }));
       continue;
     }
 
     const stockCheck = validateStockInput(cols[stockIdx]);
     if (!stockCheck.ok) {
-      errors.push(`Fila ${lineNum}: ${stockCheck.error}`);
+      errors.push(t('errors.csv.rowError', { line: lineNum, error: stockCheck.error }));
       continue;
     }
 
     const priceCheck = validatePriceInput(cols[priceIdx], { allowDecimalComma: true });
     if (!priceCheck.ok) {
-      errors.push(`Fila ${lineNum}: ${priceCheck.error}`);
+      errors.push(t('errors.csv.rowError', { line: lineNum, error: priceCheck.error }));
       continue;
     }
 
     const rawName = nameIdx !== -1 ? cols[nameIdx] : '';
-    const nombreComercial = sanitizeCsvCell(rawName) || `Medicamento #${idMedicamento}`;
+    const nombreComercial =
+      sanitizeCsvCell(rawName) || t('errors.csv.defaultMedName', { id: idMedicamento });
 
     seenIds.add(idMedicamento);
     items.push({

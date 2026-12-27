@@ -22,20 +22,21 @@ import {
 } from 'react-icons/fi';
 import { HiSparkles } from 'react-icons/hi2';
 import { useAuth } from '../../context/authContext';
+import { useI18n } from '../../i18n/i18nContext';
 import { inventarioApi } from '../../services/api';
 
-function formatRelativeDate(isoDate) {
-  if (!isoDate) return 'Sin registros';
+function formatRelativeDate(isoDate, t, locale) {
+  if (!isoDate) return t('main.noRecords');
   const parsed = new Date(isoDate);
-  if (Number.isNaN(parsed.getTime())) return 'Sin registros';
+  if (Number.isNaN(parsed.getTime())) return t('main.noRecords');
 
   const diffMs = Date.now() - parsed.getTime();
   const diffMins = Math.floor(diffMs / 60_000);
-  if (diffMins < 1) return 'Hace un momento';
-  if (diffMins < 60) return `Hace ${diffMins} min`;
+  if (diffMins < 1) return t('main.justNow');
+  if (diffMins < 60) return t('main.minutesAgo', { count: diffMins });
   const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `Hace ${diffHours}h`;
-  return parsed.toLocaleDateString('es-VE', {
+  if (diffHours < 24) return t('main.hoursAgo', { count: diffHours });
+  return parsed.toLocaleDateString(locale === 'en' ? 'en-US' : 'es-VE', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -51,6 +52,8 @@ const EMPTY_RESUMEN = {
 
 export const MainView = () => {
   const { farmacia, user, activeSucursal } = useAuth();
+  const { t, locale, resolveError } = useI18n();
+  const numberLocale = locale === 'en' ? 'en-US' : 'es-VE';
   const idSucursal = activeSucursal?.id_sucursal ?? null;
   const isSucursalActive = Boolean(activeSucursal?.activo);
 
@@ -64,7 +67,7 @@ export const MainView = () => {
     error: '',
   });
 
-  const establishmentName = farmacia?.nombre || user?.nombre || 'tu establecimiento';
+  const establishmentName = farmacia?.nombre || user?.nombre || t('common.yourEstablishment');
   const branchLabel = activeSucursal?.nombre_sucursal || establishmentName;
 
   useEffect(() => {
@@ -94,13 +97,13 @@ export const MainView = () => {
           key: fetchKey,
           resumen: EMPTY_RESUMEN,
           items: [],
-          error: err?.message || 'No se pudieron cargar las métricas del inventario.',
+          error: resolveError(err, 'notifications.main.loadMetricsFailed'),
         });
       }
     })();
 
     return () => controller.abort();
-  }, [fetchKey, idSucursal]);
+  }, [fetchKey, idSucursal, resolveError]);
 
   const isLoading = Boolean(fetchKey && metricsState.key !== fetchKey);
   const resumen = fetchKey && metricsState.key === fetchKey ? metricsState.resumen : EMPTY_RESUMEN;
@@ -116,11 +119,13 @@ export const MainView = () => {
       <Flex justify="space-between" align="flex-start" wrap="wrap" gap={4} mb={6}>
         <Box>
           <Heading as="h1" size="lg" color="gray.900" mb={1}>
-            Mi Panel Principal
+            {t('main.title')}
           </Heading>
           <Text fontSize="sm" color="gray.500">
-            Resumen operativo de {establishmentName}
-            {activeSucursal ? ` · ${activeSucursal.nombre_sucursal}` : ''}.
+            {t('main.subtitle', {
+              establishment: establishmentName,
+              branchSuffix: activeSucursal ? ` · ${activeSucursal.nombre_sucursal}` : '',
+            })}
           </Text>
         </Box>
 
@@ -135,7 +140,7 @@ export const MainView = () => {
           gap={1.5}
         >
           <Box w="6px" h="6px" borderRadius="full" bg="brand.solid" />
-          <Text>Mi espacio privado</Text>
+          <Text>{t('main.privateSpaceBadge')}</Text>
         </HStack>
       </Flex>
 
@@ -151,8 +156,10 @@ export const MainView = () => {
         >
           <Text fontSize="sm" fontWeight="600" color="status.warningFg">
             {!idSucursal
-              ? 'Tu cuenta aún no tiene una sucursal asociada.'
-              : `La sucursal ${activeSucursal.nombre_sucursal} está cerrada; ábrela desde la barra superior para consultar y gestionar su inventario.`}
+              ? t('notifications.main.noBranch')
+              : t('notifications.main.branchClosed', {
+                  branch: activeSucursal.nombre_sucursal,
+                })}
           </Text>
         </Box>
       )}
@@ -184,7 +191,7 @@ export const MainView = () => {
             onClick={() => setReloadTick((t) => t + 1)}
           >
             <FiRefreshCw />
-            Reintentar
+            {t('notifications.common.retry')}
           </Button>
         </Flex>
       )}
@@ -205,11 +212,11 @@ export const MainView = () => {
           _focusVisible={{ outline: '2px solid', outlineColor: 'brand.solid', outlineOffset: '2px' }}
         >
           <Text fontSize="xs" fontWeight="500" color="gray.500" mb={2}>
-            Productos Disponibles
+            {t('main.kpiAvailableTitle')}
           </Text>
           <Flex justify="space-between" align="center" mb={3}>
             <Text fontSize="2xl" color="gray.900" fontWeight="700" lineHeight="1.2">
-              {isLoading ? '—' : resumen.disponibles.toLocaleString('es-VE')}
+              {isLoading ? '—' : resumen.disponibles.toLocaleString(numberLocale)}
             </Text>
             <Icon color="brand.solid" boxSize="18px" aria-hidden="true">
               <FiArrowUpRight />
@@ -217,8 +224,10 @@ export const MainView = () => {
           </Flex>
           <Text fontSize="xs" fontWeight="600" color="brand.solid">
             {isLoading
-              ? 'Consultando inventario...'
-              : `${resumen.total.toLocaleString('es-VE')} productos en catálogo`}
+              ? t('notifications.main.loadingInventory')
+              : t('main.kpiCatalogCount', {
+                  count: resumen.total.toLocaleString(numberLocale),
+                })}
           </Text>
         </Box>
 
@@ -236,11 +245,11 @@ export const MainView = () => {
           _focusVisible={{ outline: '2px solid', outlineColor: 'brand.solid', outlineOffset: '2px' }}
         >
           <Text fontSize="xs" fontWeight="500" color="gray.500" mb={2}>
-            Productos Agotados
+            {t('main.kpiOutOfStockTitle')}
           </Text>
           <Flex justify="space-between" align="center" mb={3}>
             <Text fontSize="2xl" color="gray.900" fontWeight="700" lineHeight="1.2">
-              {isLoading ? '—' : resumen.agotados.toLocaleString('es-VE')}
+              {isLoading ? '—' : resumen.agotados.toLocaleString(numberLocale)}
             </Text>
             <Icon
               color={resumen.agotados > 0 ? 'status.warningAccent' : 'brand.accent'}
@@ -256,10 +265,10 @@ export const MainView = () => {
             color={resumen.agotados > 0 ? 'status.warningAccent' : 'brand.accent'}
           >
             {isLoading
-              ? 'Calculando...'
+              ? t('notifications.main.calculating')
               : resumen.agotados > 0
-                ? 'Requieren reposición de stock'
-                : 'Todo tu catálogo tiene disponibilidad'}
+                ? t('main.kpiNeedsRestock')
+                : t('main.kpiAllAvailable')}
           </Text>
         </Box>
 
@@ -277,18 +286,18 @@ export const MainView = () => {
           _focusVisible={{ outline: '2px solid', outlineColor: 'brand.solid', outlineOffset: '2px' }}
         >
           <Text fontSize="xs" fontWeight="500" color="gray.500" mb={2}>
-            Última Actualización de Mi Stock
+            {t('main.kpiLastUpdateTitle')}
           </Text>
           <Flex justify="space-between" align="center" mb={3}>
             <Text fontSize="2xl" color="gray.900" fontWeight="700" lineHeight="1.2">
-              {isLoading ? '—' : formatRelativeDate(resumen.ultima_actualizacion)}
+              {isLoading ? '—' : formatRelativeDate(resumen.ultima_actualizacion, t, locale)}
             </Text>
             <Icon color="brand.accent" boxSize="18px" aria-hidden="true">
               <FiArrowUpRight />
             </Icon>
           </Flex>
           <Text fontSize="xs" fontWeight="600" color="brand.accent">
-            {resumen.ultima_actualizacion ? 'Inventario sincronizado' : 'Aún sin carga de stock'}
+            {resumen.ultima_actualizacion ? t('main.kpiSynced') : t('main.kpiNoUploadsYet')}
           </Text>
         </Box>
       </Grid>
@@ -326,10 +335,10 @@ export const MainView = () => {
             </Flex>
             <Box>
               <Text fontWeight="700" fontSize="sm" color="brand.solid">
-                + Agregar Producto Uno a Uno
+                {t('main.quickSingleTitle')}
               </Text>
               <Text fontSize="xs" color="gray.500">
-                Registra o actualiza un medicamento individualmente.
+                {t('main.quickSingleSubtitle')}
               </Text>
             </Box>
           </HStack>
@@ -369,10 +378,10 @@ export const MainView = () => {
             </Flex>
             <Box>
               <Text fontWeight="700" fontSize="sm" color="brand.solid">
-                Subir Inventario CSV (.csv)
+                {t('main.quickBulkTitle')}
               </Text>
               <Text fontSize="xs" color="gray.500">
-                Actualiza hasta 500 productos en una sola carga segura.
+                {t('main.quickBulkSubtitle')}
               </Text>
             </Box>
           </HStack>
@@ -401,10 +410,10 @@ export const MainView = () => {
           >
             <Box>
               <Heading as="h2" fontWeight="700" fontSize="md" color="gray.800">
-                Últimos cambios en mi inventario
+                {t('main.recentTitle')}
               </Heading>
               <Text fontSize="xs" color="gray.500">
-                Actividad reciente de {branchLabel}
+                {t('main.recentSubtitle', { branch: branchLabel })}
               </Text>
             </Box>
 
@@ -416,7 +425,7 @@ export const MainView = () => {
               color="brand.solid"
               fontWeight="600"
             >
-              Ver mi stock <FiArrowRight />
+              {t('main.viewMyStock')} <FiArrowRight />
             </Button>
           </Flex>
 
@@ -424,13 +433,13 @@ export const MainView = () => {
             <Flex py={10} justify="center" align="center" gap={3}>
               <Spinner size="sm" color="brand.solid" />
               <Text fontSize="sm" color="gray.500">
-                Cargando actividad reciente...
+                {t('notifications.main.loadingRecentActivity')}
               </Text>
             </Flex>
           ) : recentItems.length === 0 ? (
             <Box px={6} py={8} textAlign="center">
               <Text fontSize="sm" color="gray.500" mb={3}>
-                Aún no hay productos registrados en esta sucursal.
+                {t('main.emptyBranch')}
               </Text>
               <Button
                 as={Link}
@@ -440,7 +449,7 @@ export const MainView = () => {
                 color="white"
                 _hover={{ bg: 'brand.solidHover' }}
               >
-                Cargar inventario
+                {t('main.uploadInventory')}
               </Button>
             </Box>
           ) : (
@@ -449,13 +458,13 @@ export const MainView = () => {
                 <Table.Header>
                   <Table.Row bg="app.canvas">
                     <Table.ColumnHeader color="gray.500" fontSize="xs" py={3}>
-                      PRODUCTO
+                      {t('main.tableProduct')}
                     </Table.ColumnHeader>
                     <Table.ColumnHeader color="gray.500" fontSize="xs" py={3}>
-                      ESTADO / PRECIO
+                      {t('main.tableStatusPrice')}
                     </Table.ColumnHeader>
                     <Table.ColumnHeader color="gray.500" fontSize="xs" py={3}>
-                      ACTUALIZADO
+                      {t('main.tableUpdated')}
                     </Table.ColumnHeader>
                   </Table.Row>
                 </Table.Header>
@@ -479,7 +488,9 @@ export const MainView = () => {
                               fontSize="xs"
                               textTransform="none"
                             >
-                              {isAvailable ? `Disponible (${item.stock_disponible})` : 'Agotado'}
+                              {isAvailable
+                                ? t('main.availableWithCount', { count: item.stock_disponible })
+                                : t('common.outOfStock')}
                             </Badge>
                             <Text color="gray.600">
                               ${Number(item.precio_venta).toFixed(2)}
@@ -487,7 +498,7 @@ export const MainView = () => {
                           </HStack>
                         </Table.Cell>
                         <Table.Cell py={3.5} fontSize="xs" color="gray.500">
-                          {formatRelativeDate(item.actualizado_en)}
+                          {formatRelativeDate(item.actualizado_en, t, locale)}
                         </Table.Cell>
                       </Table.Row>
                     );
@@ -499,7 +510,7 @@ export const MainView = () => {
 
           <Box px={6} py={3} borderTop="1px solid" borderColor="gray.100">
             <Text fontSize="xs" color="gray.500">
-              Solo se muestra la actividad de tu establecimiento.
+              {t('main.activityFooter')}
             </Text>
           </Box>
         </Box>
@@ -515,7 +526,7 @@ export const MainView = () => {
           <Flex justify="space-between" align="center" mb={4}>
             <HStack gap={1.5} color="brand.solid" fontWeight="700" fontSize="sm">
               <HiSparkles size={16} aria-hidden="true" />
-              <Text>Disponibilidad AVI</Text>
+              <Text>{t('main.aviAvailabilityTitle')}</Text>
             </HStack>
             <Badge
               bg={isSucursalActive ? 'status.successSubtle' : 'status.dangerSubtle'}
@@ -527,12 +538,12 @@ export const MainView = () => {
               fontWeight="600"
               textTransform="none"
             >
-              {isSucursalActive ? 'Sucursal activa' : 'Sucursal cerrada'}
+              {isSucursalActive ? t('main.branchActive') : t('main.branchClosed')}
             </Badge>
           </Flex>
 
           <Heading as="h2" fontWeight="700" fontSize="md" color="gray.900" mb={4}>
-            Catálogo listo para pacientes.
+            {t('main.catalogReadyTitle')}
           </Heading>
 
           <HStack align="baseline" gap={3} mb={3}>
@@ -541,15 +552,18 @@ export const MainView = () => {
             </Text>
             <Text fontSize="xs" color="gray.600" lineHeight="short">
               <Text as="span" fontWeight="700" color="gray.800">
-                {resumen.disponibles} de {resumen.total} productos
+                {t('main.productsAvailableRatio', {
+                  available: resumen.disponibles,
+                  total: resumen.total,
+                })}
               </Text>{' '}
-              con stock disponible en esta sucursal
+              {t('main.productsAvailableTail')}
             </Text>
           </HStack>
 
           <Box
             role="progressbar"
-            aria-label="Porcentaje de productos con stock disponible"
+            aria-label={t('main.progressAria')}
             aria-valuenow={activePct}
             aria-valuemin={0}
             aria-valuemax={100}
@@ -564,7 +578,7 @@ export const MainView = () => {
           </Box>
 
           <Text fontSize="xs" color="gray.600" lineHeight="tall" mb={4}>
-            AVI responde a los pacientes usando únicamente el inventario real y activo de tu sucursal.
+            {t('main.aviDescription')}
           </Text>
 
           <Button
@@ -577,7 +591,7 @@ export const MainView = () => {
             fontWeight="700"
             color="brand.solid"
           >
-            Ir a Mensajes y Bot AVI <FiArrowRight />
+            {t('main.goToMessages')} <FiArrowRight />
           </Button>
         </Box>
       </Grid>

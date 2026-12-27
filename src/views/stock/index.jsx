@@ -29,6 +29,7 @@ import {
   FiTrash2,
 } from 'react-icons/fi';
 import { useAuth } from '../../context/authContext';
+import { useI18n } from '../../i18n/i18nContext';
 import { inventarioApi } from '../../services/api';
 import {
   normalizeSearchText,
@@ -41,11 +42,11 @@ const SEARCH_FETCH_LIMIT = 100;
 const MAX_SEARCH_PAGES = 10;
 const SEARCH_DEBOUNCE_MS = 250;
 
-function formatRelativeTimestamp(isoString) {
-  if (!isoString) return 'Sin actualizaciones';
+function formatRelativeTimestamp(isoString, t, locale) {
+  if (!isoString) return t('stock.noUpdates');
   const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return 'Sin actualizaciones';
-  return date.toLocaleString('es-VE', {
+  if (Number.isNaN(date.getTime())) return t('stock.noUpdates');
+  return date.toLocaleString(locale === 'en' ? 'en-US' : 'es-VE', {
     dateStyle: 'short',
     timeStyle: 'short',
   });
@@ -53,6 +54,7 @@ function formatRelativeTimestamp(isoString) {
 
 function StockBranchPanel({ farmacia, activeSucursal }) {
   const navigate = useNavigate();
+  const { t, locale, resolveError } = useI18n();
 
   const [pagedItems, setPagedItems] = useState([]);
   const [searchCatalog, setSearchCatalog] = useState({ rows: [], truncated: false });
@@ -168,7 +170,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
         syncDraftsFromRows(rows);
       } catch (err) {
         if (err?.name === 'AbortError') return;
-        setErrorMessage(err?.message || 'No se pudo cargar el inventario.');
+        setErrorMessage(resolveError(err, 'notifications.stock.loadFailed'));
       } finally {
         if (!controller.signal.aborted) {
           setIsLoading(false);
@@ -177,7 +179,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
     })();
 
     return () => controller.abort();
-  }, [idSucursal, isSucursalActive, page, filter, debouncedSearch, reloadTick, syncDraftsFromRows]);
+  }, [idSucursal, isSucursalActive, page, filter, debouncedSearch, reloadTick, syncDraftsFromRows, resolveError]);
 
   // Modo búsqueda NFD: carga el catálogo filtrado una sola vez (sin re-consultar al cambiar de página)
   const isSearchActive = Boolean(debouncedSearch);
@@ -229,7 +231,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
         syncDraftsFromRows(allRows);
       } catch (err) {
         if (err?.name === 'AbortError') return;
-        setErrorMessage(err?.message || 'No se pudo cargar el inventario.');
+        setErrorMessage(resolveError(err, 'notifications.stock.loadFailed'));
       } finally {
         if (!controller.signal.aborted) {
           setIsLoading(false);
@@ -238,7 +240,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
     })();
 
     return () => controller.abort();
-  }, [idSucursal, isSucursalActive, filter, isSearchActive, reloadTick, syncDraftsFromRows]);
+  }, [idSucursal, isSucursalActive, filter, isSearchActive, reloadTick, syncDraftsFromRows, resolveError]);
 
   const searchResult = useMemo(() => {
     if (!debouncedSearch) return null;
@@ -360,7 +362,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
       }
     } catch (err) {
       updateDraft(product.id_inventario, {
-        error: err?.message || 'No se pudo guardar el cambio.',
+        error: resolveError(err, 'notifications.stock.saveRowFailed'),
         saved: false,
       });
     } finally {
@@ -412,7 +414,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
       }
     } catch (err) {
       updateDraft(product.id_inventario, {
-        error: err?.message || 'No se pudo cambiar la disponibilidad.',
+        error: resolveError(err, 'notifications.stock.toggleAvailabilityFailed'),
         saved: false,
       });
     } finally {
@@ -429,7 +431,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
       setDeleteTarget(null);
       setReloadTick((t) => t + 1);
     } catch (err) {
-      setDeleteError(err?.message || 'No se pudo eliminar el producto.');
+      setDeleteError(resolveError(err, 'notifications.stock.deleteFailed'));
     } finally {
       setIsDeleting(false);
     }
@@ -438,15 +440,15 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
   const latestUpdateFromResumen = resumen?.ultima_actualizacion ?? null;
   const latestUpdateLabel = useMemo(() => {
     if (latestUpdateFromResumen) {
-      return formatRelativeTimestamp(latestUpdateFromResumen);
+      return formatRelativeTimestamp(latestUpdateFromResumen, t, locale);
     }
-    if (items.length === 0) return 'Sin registros';
+    if (items.length === 0) return t('stock.noRecords');
     const timestamps = items
       .map((i) => (i.actualizado_en ? new Date(i.actualizado_en).getTime() : 0))
-      .filter((t) => t > 0);
-    if (timestamps.length === 0) return 'Sin registros';
-    return formatRelativeTimestamp(new Date(Math.max(...timestamps)).toISOString());
-  }, [latestUpdateFromResumen, items]);
+      .filter((tMs) => tMs > 0);
+    if (timestamps.length === 0) return t('stock.noRecords');
+    return formatRelativeTimestamp(new Date(Math.max(...timestamps)).toISOString(), t, locale);
+  }, [latestUpdateFromResumen, items, t, locale]);
 
   const startItem =
     items.length === 0 || pagination.total === 0
@@ -474,10 +476,10 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
       <Flex justify="space-between" align="flex-start" wrap="wrap" gap={4} mb={6}>
         <Box>
           <Heading as="h1" size="lg" color="gray.900" mb={1}>
-            Mi Stock
+            {t('stock.title')}
           </Heading>
           <Text fontSize="sm" color="gray.500">
-            Consulta y actualiza precios, existencias y disponibilidad en tiempo real.
+            {t('stock.subtitle')}
           </Text>
         </Box>
         <Button
@@ -490,7 +492,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
           onClick={() => navigate('/load-stock')}
         >
           <FiPlus />
-          Agregar producto
+          {t('stock.addProduct')}
         </Button>
       </Flex>
 
@@ -498,10 +500,10 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
       {!idSucursal && (
         <Box bg="white" border="1px solid" borderColor="gray.200" borderRadius="xl" p={8} textAlign="center">
           <Text fontWeight="700" color="gray.800" mb={1}>
-            No hay una sucursal vinculada a tu cuenta
+            {t('notifications.stock.noBranchTitle')}
           </Text>
           <Text fontSize="sm" color="gray.500">
-            Inicia sesión con una cuenta administradora de farmacia para gestionar el inventario.
+            {t('notifications.stock.noBranchDescription')}
           </Text>
         </Box>
       )}
@@ -517,10 +519,12 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
           mb={6}
         >
           <Text fontWeight="700" fontSize="sm" color="status.warningFg" mb={1}>
-            Sucursal cerrada temporalmente
+            {t('notifications.stock.branchClosedTitle')}
           </Text>
           <Text fontSize="xs" color="status.warningFgMuted">
-            Activa &quot;Mi Local: Abierto&quot; en la barra superior o en Perfil y Horarios para consultar y editar el stock de {activeSucursal.nombre_sucursal}.
+            {t('notifications.stock.branchClosedDescription', {
+              branch: activeSucursal.nombre_sucursal,
+            })}
           </Text>
         </Box>
       )}
@@ -531,9 +535,9 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
           <Flex gap={4} mb={6} wrap="wrap" align="center">
             <InputGroup flex="1" minW="280px" startElement={<Icon color="gray.400"><FiSearch /></Icon>}>
               <Input
-                aria-label="Buscar producto por nombre comercial o principio activo"
+                aria-label={t('stock.searchAria')}
                 bg="white"
-                placeholder="Buscar por nombre comercial o principio activo (sin tildes)..."
+                placeholder={t('stock.searchPlaceholder')}
                 value={search}
                 onChange={(e) => handleSearchChange(e.target.value)}
                 borderColor="gray.200"
@@ -554,7 +558,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                 borderColor={filter === 'all' ? 'transparent' : 'gray.200'}
                 onClick={() => handleFilterChange('all')}
               >
-                Todos{' '}
+                {t('stock.filterAll')}{' '}
                 <Text as="span" ml={1.5} fontWeight="700">
                   {resumen.total}
                 </Text>
@@ -570,7 +574,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                 borderColor={filter === 'available' ? 'transparent' : 'gray.200'}
                 onClick={() => handleFilterChange('available')}
               >
-                Disponibles{' '}
+                {t('stock.filterAvailable')}{' '}
                 <Text as="span" ml={1.5} fontWeight="700">
                   {resumen.disponibles}
                 </Text>
@@ -586,7 +590,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                 borderColor={filter === 'out' ? 'transparent' : 'gray.200'}
                 onClick={() => handleFilterChange('out')}
               >
-                Agotados{' '}
+                {t('stock.filterOut')}{' '}
                 <Text as="span" ml={1.5} fontWeight="700">
                   {resumen.agotados}
                 </Text>
@@ -606,7 +610,11 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
               mb={4}
             >
               <Text fontSize="xs" color="status.warningFg">
-                La búsqueda se evaluó sobre los primeros {(MAX_SEARCH_PAGES * SEARCH_FETCH_LIMIT).toLocaleString('es-VE')} productos de la sucursal.
+                {t('notifications.stock.searchTruncated', {
+                  limit: (MAX_SEARCH_PAGES * SEARCH_FETCH_LIMIT).toLocaleString(
+                    locale === 'en' ? 'en-US' : 'es-VE'
+                  ),
+                })}
               </Text>
             </Box>
           )}
@@ -637,7 +645,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                 onClick={() => setReloadTick((t) => t + 1)}
               >
                 <FiRefreshCw />
-                Reintentar
+                {t('notifications.common.retry')}
               </Button>
             </Flex>
           )}
@@ -661,10 +669,13 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
               gap={2}
             >
               <Text fontWeight="700" fontSize="md" color="gray.800">
-                Inventario de {farmacia?.nombre || 'Mi Farmacia'} — {activeSucursal.nombre_sucursal}
+                {t('stock.inventoryHeading', {
+                  pharmacy: farmacia?.nombre || t('stock.defaultPharmacyName'),
+                  branch: activeSucursal.nombre_sucursal,
+                })}
               </Text>
               <Text fontSize="xs" color="gray.400">
-                Última actualización: {latestUpdateLabel}
+                {t('stock.lastUpdate', { time: latestUpdateLabel })}
               </Text>
             </Flex>
 
@@ -672,20 +683,20 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
               <Center py={14} gap={3}>
                 <Spinner size="md" color="brand.solid" />
                 <Text fontSize="sm" color="gray.500">
-                  Cargando inventario...
+                  {t('notifications.stock.loading')}
                 </Text>
               </Center>
             ) : items.length === 0 ? (
               <Center py={14} px={6} flexDirection="column" textAlign="center" gap={3}>
                 <Text fontWeight="700" color="gray.700">
                   {search.trim() || filter !== 'all'
-                    ? 'No se encontraron productos con ese filtro'
-                    : 'Aún no tienes productos cargados en esta sucursal'}
+                    ? t('stock.emptyFilteredTitle')
+                    : t('stock.emptyBranchTitle')}
                 </Text>
                 <Text fontSize="xs" color="gray.500" maxW="360px">
                   {search.trim() || filter !== 'all'
-                    ? 'Prueba limpiar el buscador o cambiar el filtro de disponibilidad.'
-                    : 'Importa tu archivo CSV o agrega medicamentos uno por uno desde Cargar Inventario.'}
+                    ? t('stock.emptyFilteredDescription')
+                    : t('stock.emptyBranchDescription')}
                 </Text>
                 {!search.trim() && filter === 'all' && (
                   <Button
@@ -696,7 +707,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                     onClick={() => navigate('/load-stock')}
                   >
                     <FiPlus />
-                    Ir a Cargar Inventario
+                    {t('stock.goToLoadStock')}
                   </Button>
                 )}
               </Center>
@@ -706,22 +717,22 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                   <Table.Header>
                     <Table.Row bg="transparent">
                       <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
-                        PRODUCTO
+                        {t('stock.colProduct')}
                       </Table.ColumnHeader>
                       <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
-                        PRESENTACIÓN
+                        {t('stock.colPresentation')}
                       </Table.ColumnHeader>
                       <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
-                        STOCK
+                        {t('stock.colStock')}
                       </Table.ColumnHeader>
                       <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
-                        PRECIO $
+                        {t('stock.colPrice')}
                       </Table.ColumnHeader>
                       <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
-                        DISPONIBILIDAD
+                        {t('stock.colAvailability')}
                       </Table.ColumnHeader>
                       <Table.ColumnHeader color="gray.400" fontSize="xs" py={3.5}>
-                        ACCIONES
+                        {t('stock.colActions')}
                       </Table.ColumnHeader>
                     </Table.Row>
                   </Table.Header>
@@ -749,7 +760,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                               </Text>
                               {product.requiere_recipe && (
                                 <Badge colorPalette="orange" variant="subtle" size="sm">
-                                  Récipe
+                                  {t('stock.prescriptionBadge')}
                                 </Badge>
                               )}
                             </HStack>
@@ -771,7 +782,9 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
 
                           <Table.Cell>
                             <Input
-                              aria-label={`Stock de ${product.nombre_comercial}`}
+                              aria-label={t('stock.stockAria', {
+                                product: product.nombre_comercial,
+                              })}
                               value={draft.stock}
                               onChange={(e) =>
                                 updateDraft(product.id_inventario, {
@@ -794,7 +807,9 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
 
                           <Table.Cell>
                             <Input
-                              aria-label={`Precio de ${product.nombre_comercial}`}
+                              aria-label={t('stock.priceAria', {
+                                product: product.nombre_comercial,
+                              })}
                               value={draft.price}
                               onChange={(e) =>
                                 updateDraft(product.id_inventario, {
@@ -832,7 +847,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                                 fontWeight="600"
                                 color={isAvailable ? 'green.600' : 'red.500'}
                               >
-                                {isAvailable ? 'Disponible' : 'Agotado'}
+                                {isAvailable ? t('common.available') : t('common.outOfStock')}
                               </Switch.Label>
                             </Switch.Root>
                           </Table.Cell>
@@ -849,17 +864,19 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                                 onClick={() => handleSaveRow(product)}
                               >
                                 <FiCheck />
-                                Guardar
+                                {t('common.save')}
                               </Button>
 
                               {draft.saved && !isDirty && (
                                 <Badge colorPalette="green" variant="subtle" size="sm">
-                                  Guardado
+                                  {t('notifications.common.saved')}
                                 </Badge>
                               )}
 
                               <IconButton
-                                aria-label={`Eliminar ${product.nombre_comercial}`}
+                                aria-label={t('stock.deleteAria', {
+                                  product: product.nombre_comercial,
+                                })}
                                 variant="ghost"
                                 size="sm"
                                 color="gray.500"
@@ -894,13 +911,17 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
               gap={3}
             >
               <Text fontSize="xs" color="gray.500">
-                Mostrando {startItem}–{endItem} de {pagination.total} productos
+                {t('stock.showingRange', {
+                  start: startItem,
+                  end: endItem,
+                  total: pagination.total,
+                })}
               </Text>
 
               {pagination.total_pages > 1 && (
                 <HStack gap={1}>
                   <IconButton
-                    aria-label="Página anterior"
+                    aria-label={t('stock.prevPageAria')}
                     size="xs"
                     variant="ghost"
                     color="gray.500"
@@ -926,7 +947,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                   ))}
 
                   <IconButton
-                    aria-label="Página siguiente"
+                    aria-label={t('stock.nextPageAria')}
                     size="xs"
                     variant="ghost"
                     color="gray.500"
@@ -943,10 +964,10 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
           {/* NOTA INFERIOR */}
           <Flex justify="space-between" align="center" mt={4} px={1} pr={16}>
             <Text fontSize="xs" color="gray.500">
-              Los cambios de stock y precio se reflejan inmediatamente en el catálogo de tu sucursal.
+              {t('stock.footerNote')}
             </Text>
             <Text fontSize="xs" fontWeight="600" color="brand.solid">
-              Solo mi inventario
+              {t('stock.onlyMyInventory')}
             </Text>
           </Flex>
         </>
@@ -968,16 +989,18 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
             <Dialog.Content borderRadius="xl" p={2}>
               <Dialog.Header>
                 <Dialog.Title fontSize="md" fontWeight="700" color="gray.900">
-                  Eliminar producto del inventario
+                  {t('stock.deleteModalTitle')}
                 </Dialog.Title>
               </Dialog.Header>
               <Dialog.Body>
                 <Text fontSize="sm" color="gray.600" lineHeight="tall">
-                  ¿Seguro que deseas eliminar{' '}
+                  {t('stock.deleteModalBodyBefore')}{' '}
                   <Text as="span" fontWeight="700" color="gray.900">
                     {deleteTarget?.nombre_comercial}
                   </Text>{' '}
-                  de {activeSucursal?.nombre_sucursal}? Esta acción quitará el registro de stock de esta sucursal.
+                  {t('stock.deleteModalBodyMiddle', {
+                    branch: activeSucursal?.nombre_sucursal || '',
+                  })}
                 </Text>
                 {deleteError && (
                   <Text fontSize="xs" color="red.600" mt={3}>
@@ -992,7 +1015,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                   disabled={isDeleting}
                   onClick={() => setDeleteTarget(null)}
                 >
-                  Cancelar
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   size="sm"
@@ -1001,7 +1024,7 @@ function StockBranchPanel({ farmacia, activeSucursal }) {
                   disabled={isDeleting}
                   onClick={handleConfirmDelete}
                 >
-                  Eliminar
+                  {t('common.delete')}
                 </Button>
               </Dialog.Footer>
             </Dialog.Content>

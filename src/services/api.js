@@ -1,3 +1,5 @@
+import { getActiveLocale, t } from '../i18n/index.js';
+
 const API_BASE_URL = String(import.meta.env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
 let accessToken = null;
@@ -62,6 +64,7 @@ export async function refreshSessionSingleFlight() {
     try {
       const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
         method: 'POST',
+        headers: { 'Accept-Language': getActiveLocale() },
         credentials: 'include',
       });
       const payload = await parseJsonSafe(response);
@@ -114,6 +117,9 @@ export async function apiRequest(
   const sessionAtRequestStart = sessionEpoch;
   const tokenAtRequestStart = tokenEpoch;
   const requestHeaders = { ...headers };
+  if (!requestHeaders['Accept-Language'] && !requestHeaders['accept-language']) {
+    requestHeaders['Accept-Language'] = getActiveLocale();
+  }
   if (accessToken && !requestHeaders.Authorization) {
     requestHeaders.Authorization = `Bearer ${accessToken}`;
   }
@@ -135,7 +141,7 @@ export async function apiRequest(
     });
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
-    throw new ApiError('No se pudo conectar con el servidor. Verifica tu conexión.', {
+    throw new ApiError(t('errors.api.NETWORK_ERROR'), {
       status: 0,
       code: 'NETWORK_ERROR',
     });
@@ -171,7 +177,9 @@ export async function apiRequest(
   const payload = await parseJsonSafe(response);
   if (!response.ok) {
     throw new ApiError(
-      payload?.error || payload?.message || `Error del servidor (${response.status}).`,
+      payload?.error ||
+        payload?.message ||
+        t('errors.api.HTTP_ERROR', { status: response.status }),
       {
         status: response.status,
         code: payload?.code || 'HTTP_ERROR',

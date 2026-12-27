@@ -8,6 +8,7 @@ import {
   Text,
   VStack,
 } from '@chakra-ui/react';
+import { t } from '../i18n';
 
 export class ErrorBoundary extends Component {
   constructor(props) {
@@ -50,10 +51,10 @@ export class ErrorBoundary extends Component {
           >
             <VStack gap={4}>
               <Heading as="h1" size="md" color="gray.900">
-                Ocurrió un error inesperado
+                {t('errors.boundary.title')}
               </Heading>
               <Text fontSize="sm" color="gray.600" lineHeight="tall">
-                No pudimos mostrar esta pantalla correctamente. Puedes intentar nuevamente o recargar la página.
+                {t('errors.boundary.description')}
               </Text>
               <HStack gap={3} pt={2}>
                 <Button
@@ -63,7 +64,7 @@ export class ErrorBoundary extends Component {
                   size="sm"
                   onClick={this.handleReset}
                 >
-                  Reintentar
+                  {t('errors.boundary.retry')}
                 </Button>
                 <Button
                   bg="brand.solid"
@@ -72,7 +73,7 @@ export class ErrorBoundary extends Component {
                   size="sm"
                   onClick={this.handleReload}
                 >
-                  Recargar página
+                  {t('errors.boundary.reload')}
                 </Button>
               </HStack>
             </VStack>

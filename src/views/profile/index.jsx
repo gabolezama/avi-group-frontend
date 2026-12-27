@@ -18,19 +18,21 @@ import {
 import { FiArrowUpRight, FiCheckCircle, FiLock, FiPlus } from 'react-icons/fi';
 import { FaMapMarkerAlt } from 'react-icons/fa';
 import { useAuth } from '../../context/authContext';
+import { useI18n } from '../../i18n/i18nContext';
 import { farmaciaApi } from '../../services/api';
 
 const WEEKLY_PREVIEW = [
-  { day: 'Lunes', hours: '08:00 — 20:00', closed: false },
-  { day: 'Martes', hours: '08:00 — 20:00', closed: false },
-  { day: 'Miércoles', hours: '08:00 — 20:00', closed: false },
-  { day: 'Jueves', hours: '08:00 — 20:00', closed: false },
-  { day: 'Viernes', hours: '08:00 — 20:00', closed: false },
-  { day: 'Sábado', hours: '09:00 — 18:00', closed: false },
-  { day: 'Domingo', hours: 'Cerrado', closed: true },
+  { dayKey: 'common.days.monday', hours: '08:00 — 20:00', closed: false },
+  { dayKey: 'common.days.tuesday', hours: '08:00 — 20:00', closed: false },
+  { dayKey: 'common.days.wednesday', hours: '08:00 — 20:00', closed: false },
+  { dayKey: 'common.days.thursday', hours: '08:00 — 20:00', closed: false },
+  { dayKey: 'common.days.friday', hours: '08:00 — 20:00', closed: false },
+  { dayKey: 'common.days.saturday', hours: '09:00 — 18:00', closed: false },
+  { dayKey: 'common.days.sunday', hours: null, closed: true },
 ];
 
 function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
+  const { t, resolveError } = useI18n();
   const [name, setName] = useState(farmacia?.nombre || '');
   const [phone, setPhone] = useState(farmacia?.telefono || '');
   const [branchName, setBranchName] = useState(activeSucursal?.nombre_sucursal || '');
@@ -63,7 +65,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
     if (!cleanName || cleanName.length > 150) {
       setStatusBanner({
         type: 'error',
-        text: 'El nombre comercial es obligatorio y no debe superar los 150 caracteres.',
+        text: t('errors.validation.businessNameMaxLength'),
       });
       return;
     }
@@ -71,7 +73,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
     if (cleanPhone.length > 50) {
       setStatusBanner({
         type: 'error',
-        text: 'El teléfono principal no debe superar los 50 caracteres.',
+        text: t('errors.validation.phoneMaxLength'),
       });
       return;
     }
@@ -81,7 +83,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
       const cleanBranchName = branchName.trim();
       const cleanAddress = address.trim();
       const cleanBranchPhone = branchPhone.trim();
-      const cleanHorario = is24Hours ? '24 Horas' : horarioAtencion.trim();
+      const cleanHorario = is24Hours ? t('common.hours24Value') : horarioAtencion.trim();
       const cleanLat = latitud.trim();
       const cleanLon = longitud.trim();
       const latNum = cleanLat === '' ? NaN : Number(cleanLat);
@@ -90,42 +92,42 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
       if (!cleanBranchName || cleanBranchName.length > 150) {
         setStatusBanner({
           type: 'error',
-          text: 'El nombre de la sucursal es obligatorio (máximo 150 caracteres).',
+          text: t('errors.validation.branchNameRequired'),
         });
         return;
       }
       if (!cleanAddress || cleanAddress.length > 500) {
         setStatusBanner({
           type: 'error',
-          text: 'La dirección física es obligatoria (máximo 500 caracteres).',
+          text: t('errors.validation.addressRequired'),
         });
         return;
       }
       if (cleanBranchPhone.length > 30) {
         setStatusBanner({
           type: 'error',
-          text: 'El teléfono de la sucursal no debe superar los 30 caracteres.',
+          text: t('errors.validation.branchPhoneMaxLength'),
         });
         return;
       }
       if (cleanHorario.length > 100) {
         setStatusBanner({
           type: 'error',
-          text: 'El horario de atención no debe superar los 100 caracteres.',
+          text: t('errors.validation.scheduleMaxLength'),
         });
         return;
       }
       if (!Number.isFinite(latNum) || latNum < -90 || latNum > 90) {
         setStatusBanner({
           type: 'error',
-          text: 'La latitud debe ser un número válido entre -90 y 90.',
+          text: t('errors.validation.latInvalid'),
         });
         return;
       }
       if (!Number.isFinite(lonNum) || lonNum < -180 || lonNum > 180) {
         setStatusBanner({
           type: 'error',
-          text: 'La longitud debe ser un número válido entre -180 y 180.',
+          text: t('errors.validation.lonInvalid'),
         });
         return;
       }
@@ -158,7 +160,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
       setIsEditingLocation(false);
       setStatusBanner({
         type: 'success',
-        text: 'Cambios guardados correctamente en tu perfil y sucursal.',
+        text: t('notifications.profile.saveSuccess'),
       });
     } catch (err) {
       if (perfilUpdated) {
@@ -174,7 +176,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
       }
       setStatusBanner({
         type: 'error',
-        text: err?.message || 'No se pudieron guardar los cambios. Intenta nuevamente.',
+        text: resolveError(err, 'notifications.profile.saveFailed'),
       });
     } finally {
       setIsSaving(false);
@@ -193,10 +195,10 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
       >
         <Box>
           <Heading as="h1" size="lg" color="gray.900" fontWeight="700" mb={1}>
-            Perfil y Horarios
+            {t('profile.title')}
           </Heading>
           <Text fontSize="sm" color="gray.500">
-            Administra los datos públicos, ubicación y horario de {farmacia.nombre}.
+            {t('profile.subtitle', { name: farmacia.nombre })}
           </Text>
         </Box>
 
@@ -211,7 +213,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
           fontWeight="600"
         >
           <FiLock size={13} />
-          <Text>Datos fiscales verificados</Text>
+          <Text>{t('profile.verifiedFiscalBadge')}</Text>
         </HStack>
       </Flex>
 
@@ -249,17 +251,17 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
         <Box bg="white" borderRadius="xl" border="1px solid" borderColor="gray.200" p={6}>
           <Flex justify="space-between" align="baseline" mb={5} wrap="wrap" gap={2}>
             <Text fontWeight="700" fontSize="md" color="gray.900">
-              Información de mi local
+              {t('profile.businessInfoTitle')}
             </Text>
             <Badge colorPalette="blue" variant="subtle">
-              Solo campos autorizados
+              {t('profile.authorizedFieldsBadge')}
             </Badge>
           </Flex>
 
           {/* Tipo de establecimiento (bloqueado post-verificación) */}
           <Box mb={5}>
             <Text fontSize="xs" fontWeight="600" color="gray.600" mb={2}>
-              Tipo de establecimiento (verificado)
+              {t('profile.storeTypeVerifiedLabel')}
             </Text>
             <Flex
               align="center"
@@ -276,12 +278,12 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
                   <FiPlus strokeWidth={3} />
                 </Icon>
                 <Text fontSize="sm" fontWeight="600" color="gray.700">
-                  Farmacia
+                  {t('profile.pharmacyLabel')}
                 </Text>
               </HStack>
               <HStack gap={1.5} color="gray.500" fontSize="xs">
                 <FiLock size={12} />
-                <Text>No editable</Text>
+                <Text>{t('profile.notEditable')}</Text>
               </HStack>
             </Flex>
           </Box>
@@ -289,7 +291,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
           <Grid templateColumns={{ base: '1fr', sm: '1fr 1fr' }} gap={4} mb={4}>
             <Field.Root required>
               <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                Nombre comercial
+                {t('profile.nameLabel')}
               </Field.Label>
               <Input
                 value={name}
@@ -304,7 +306,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
 
             <Field.Root disabled>
               <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                RIF / Identificación fiscal (bloqueado)
+                {t('profile.rifLockedLabel')}
               </Field.Label>
               <Input
                 value={farmacia.rif || ''}
@@ -319,7 +321,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
 
             <Field.Root>
               <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                WhatsApp / Teléfono principal
+                {t('profile.phoneLabel')}
               </Field.Label>
               <Input
                 value={phone}
@@ -334,7 +336,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
 
             <Field.Root disabled>
               <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                Correo del establecimiento (bloqueado)
+                {t('profile.emailLockedLabel')}
               </Field.Label>
               <Input
                 type="email"
@@ -353,13 +355,13 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
             <>
               <Separator my={5} />
               <Text fontWeight="700" fontSize="sm" color="gray.800" mb={4}>
-                Sucursal activa: {activeSucursal.nombre_sucursal}
+                {t('profile.activeBranchTitle', { branch: activeSucursal.nombre_sucursal })}
               </Text>
 
               <Grid templateColumns={{ base: '1fr', sm: '1fr 1fr' }} gap={4} mb={4}>
                 <Field.Root required>
                   <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                    Nombre de la sucursal
+                    {t('profile.branchNameLabel')}
                   </Field.Label>
                   <Input
                     value={branchName}
@@ -374,7 +376,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
 
                 <Field.Root>
                   <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                    Teléfono de sucursal
+                    {t('profile.branchPhoneLabel')}
                   </Field.Label>
                   <Input
                     value={branchPhone}
@@ -390,7 +392,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
 
               <Field.Root required mb={5}>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.600">
-                  Dirección física
+                  {t('profile.addressLabel')}
                 </Field.Label>
                 <Input
                   value={address}
@@ -407,10 +409,10 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
 
           <Box bg="brand.infoBg" borderRadius="xl" p={4}>
             <Text fontSize="xs" fontWeight="700" color="brand.solid" mb={1}>
-              Protección de identidad fiscal
+              {t('profile.fiscalProtectionTitle')}
             </Text>
             <Text fontSize="xs" color="gray.500" lineHeight="tall">
-              El RIF, correo verificado y tipo de establecimiento no pueden alterarse desde el portal para proteger la integridad de tu cuenta.
+              {t('profile.fiscalProtectionDescription')}
             </Text>
           </Box>
         </Box>
@@ -420,10 +422,10 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
           <Box bg="white" borderRadius="xl" border="1px solid" borderColor="gray.200" p={6}>
             <Flex justify="space-between" align="center" mb={4}>
               <Text fontWeight="700" fontSize="md" color="gray.900">
-                Ubicación de mi sucursal
+                {t('profile.locationTitle')}
               </Text>
               <Text fontSize="xs" fontWeight="600" color="brand.solid">
-                Un único pin privado
+                {t('profile.privatePinBadge')}
               </Text>
             </Flex>
 
@@ -465,7 +467,8 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
                 color="brand.solid"
                 onClick={() => setIsEditingLocation((prev) => !prev)}
               >
-                {isEditingLocation ? 'Cerrar ajuste' : 'Ajustar ubicación'} <FiArrowUpRight />
+                {isEditingLocation ? t('profile.closeAdjust') : t('profile.adjustLocation')}{' '}
+                <FiArrowUpRight />
               </Button>
             </Flex>
 
@@ -473,7 +476,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
               <Grid templateColumns="1fr 1fr" gap={3} mb={5}>
                 <Field.Root>
                   <Field.Label fontSize="xs" color="gray.600">
-                    Latitud (-90 a 90)
+                    {t('profile.latRangeLabel')}
                   </Field.Label>
                   <Input
                     size="sm"
@@ -488,7 +491,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
                 </Field.Root>
                 <Field.Root>
                   <Field.Label fontSize="xs" color="gray.600">
-                    Longitud (-180 a 180)
+                    {t('profile.lonRangeLabel')}
                   </Field.Label>
                   <Input
                     size="sm"
@@ -507,7 +510,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
             {/* Horario semanal */}
             <Flex justify="space-between" align="center" mb={3}>
               <Text fontWeight="700" fontSize="sm" color="gray.900">
-                Horario semanal
+                {t('profile.weeklyScheduleTitle')}
               </Text>
 
               <Switch.Root
@@ -524,7 +527,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
               >
                 <Switch.HiddenInput />
                 <Switch.Label fontSize="xs" color="gray.500">
-                  24 Horas / De Turno
+                  {t('profile.hours24Label')}
                 </Switch.Label>
                 <Switch.Control>
                   <Switch.Thumb />
@@ -535,7 +538,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
             {!is24Hours && (
               <Field.Root mb={4}>
                 <Field.Label fontSize="xs" color="gray.600">
-                  Horario de atención publicado
+                  {t('profile.publishedScheduleLabel')}
                 </Field.Label>
                 <Input
                   size="sm"
@@ -551,15 +554,15 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
               {WEEKLY_PREVIEW.map((item) => {
                 const isClosedDay = !is24Hours && item.closed;
                 return (
-                  <Flex key={item.day} justify="space-between" align="center" fontSize="xs">
+                  <Flex key={item.dayKey} justify="space-between" align="center" fontSize="xs">
                     <Text color="gray.600" fontWeight="500">
-                      {item.day}
+                      {t(item.dayKey)}
                     </Text>
                     <Text
                       color={isClosedDay ? 'gray.400' : 'gray.800'}
                       fontWeight={isClosedDay ? '400' : '600'}
                     >
-                      {is24Hours ? '00:00 — 23:59' : item.hours}
+                      {is24Hours ? '00:00 — 23:59' : item.hours || t('common.closed')}
                     </Text>
                   </Flex>
                 );
@@ -572,7 +575,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
       {/* FOOTER DE ACCIÓN */}
       <Flex justify="space-between" align="center" wrap="wrap" gap={4} mt={6}>
         <Text fontSize="xs" color="gray.400">
-          Los cambios se guardan directamente en el servidor de AVI.
+          {t('profile.footerNote')}
         </Text>
 
         <Button
@@ -588,7 +591,7 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
           loading={isSaving}
           disabled={isSaving}
         >
-          Guardar cambios
+          {t('profile.saveButton')}
         </Button>
       </Flex>
     </Box>
@@ -597,15 +600,16 @@ function ProfileForm({ farmacia, activeSucursal, refreshProfile }) {
 
 export const ProfileView = () => {
   const { farmacia, activeSucursal, refreshProfile } = useAuth();
+  const { t } = useI18n();
 
   if (!farmacia) {
     return (
       <Box bg="white" border="1px solid" borderColor="gray.200" borderRadius="xl" p={8} textAlign="center">
         <Heading as="h1" size="md" color="gray.900" mb={2}>
-          Perfil y Horarios
+          {t('profile.title')}
         </Heading>
         <Text fontSize="sm" color="gray.500">
-          No hay un establecimiento vinculado a tu cuenta actual.
+          {t('notifications.profile.noEstablishment')}
         </Text>
       </Box>
     );

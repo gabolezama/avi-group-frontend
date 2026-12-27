@@ -15,6 +15,7 @@ import {
 } from '@chakra-ui/react';
 import { FiPlus } from 'react-icons/fi';
 import { useAuth } from '../../context/authContext';
+import { useI18n } from '../../i18n/i18nContext';
 
 function getSafeRedirectPath(locationState) {
   const fromPath = locationState?.from?.pathname;
@@ -32,6 +33,7 @@ function getSafeRedirectPath(locationState) {
 
 export function LoginView() {
   const { isAuthenticated, login } = useAuth();
+  const { t, locale, setLocale, supportedLocales, resolveError } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
@@ -51,7 +53,7 @@ export function LoginView() {
 
     const cleanEmail = email.trim();
     if (!cleanEmail || !password) {
-      setErrorMessage('Ingresa tu correo electrónico y contraseña para continuar.');
+      setErrorMessage(t('errors.validation.loginRequired'));
       return;
     }
 
@@ -62,7 +64,7 @@ export function LoginView() {
       await login(cleanEmail, password);
       navigate(targetPath, { replace: true });
     } catch (err) {
-      setErrorMessage(err?.message || 'No se pudo iniciar sesión. Verifica tus credenciales.');
+      setErrorMessage(resolveError(err, 'notifications.login.failed'));
     } finally {
       setIsSubmitting(false);
     }
@@ -82,25 +84,48 @@ export function LoginView() {
       >
         <VStack align="stretch" gap={6}>
           <Box>
-            <HStack gap={2} mb={5}>
-              <Icon color="brand.solid" boxSize={7}>
-                <FiPlus strokeWidth={3.5} />
-              </Icon>
-              <Text
-                fontSize="2xl"
-                fontWeight="800"
-                color="gray.900"
-                letterSpacing="tight"
+            <HStack justify="space-between" align="center" mb={5}>
+              <HStack gap={2}>
+                <Icon color="brand.solid" boxSize={7}>
+                  <FiPlus strokeWidth={3.5} />
+                </Icon>
+                <Text
+                  fontSize="2xl"
+                  fontWeight="800"
+                  color="gray.900"
+                  letterSpacing="tight"
+                >
+                  {t('common.brandName')}
+                </Text>
+              </HStack>
+
+              <Box
+                as="select"
+                aria-label={t('common.languageLabel')}
+                px={2}
+                py={1}
+                fontSize="xs"
+                bg="app.canvas"
+                border="1px solid"
+                borderColor="gray.200"
+                borderRadius="md"
+                color="gray.700"
+                value={locale}
+                onChange={(e) => setLocale(e.target.value)}
               >
-                AVI
-              </Text>
+                {supportedLocales.map((code) => (
+                  <option key={code} value={code}>
+                    {t(`common.languages.${code}`)}
+                  </option>
+                ))}
+              </Box>
             </HStack>
 
             <Heading as="h1" size="lg" color="gray.900" mb={1}>
-              Iniciar sesión
+              {t('login.title')}
             </Heading>
             <Text fontSize="sm" color="gray.500" lineHeight="tall">
-              Accede al portal privado de tu establecimiento para gestionar inventario y atención.
+              {t('login.subtitle')}
             </Text>
           </Box>
 
@@ -108,12 +133,12 @@ export function LoginView() {
             <VStack align="stretch" gap={4}>
               <Field.Root required>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.700">
-                  Correo electrónico
+                  {t('login.emailLabel')}
                 </Field.Label>
                 <Input
                   type="email"
                   autoComplete="email"
-                  placeholder="contacto@tufarmacia.com"
+                  placeholder={t('login.emailPlaceholder')}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   disabled={isSubmitting}
@@ -126,12 +151,12 @@ export function LoginView() {
 
               <Field.Root required>
                 <Field.Label fontSize="xs" fontWeight="600" color="gray.700">
-                  Contraseña
+                  {t('login.passwordLabel')}
                 </Field.Label>
                 <Input
                   type="password"
                   autoComplete="current-password"
-                  placeholder="Ingresa tu contraseña"
+                  placeholder={t('login.passwordPlaceholder')}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={isSubmitting}
@@ -171,7 +196,7 @@ export function LoginView() {
                 loading={isSubmitting}
                 disabled={isSubmitting}
               >
-                Ingresar al portal
+                {t('login.submitButton')}
               </Button>
             </VStack>
           </Box>
@@ -179,7 +204,7 @@ export function LoginView() {
           <Separator />
 
           <Text fontSize="xs" color="gray.500" textAlign="center">
-            ¿Aún no registras tu establecimiento?{' '}
+            {t('login.noAccountPrompt')}{' '}
             <Box
               as={Link}
               to="/onboarding"
@@ -188,7 +213,7 @@ export function LoginView() {
               textDecoration="none"
               _hover={{ textDecoration: 'underline' }}
             >
-              Activar mi local
+              {t('login.activateStoreLink')}
             </Box>
           </Text>
         </VStack>

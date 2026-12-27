@@ -29,20 +29,25 @@ import {
 } from 'react-icons/fi';
 import { HiSparkles } from 'react-icons/hi2';
 import { useAuth } from '../../context/authContext';
+import { useI18n } from '../../i18n/i18nContext';
 import { mensajesApi } from '../../services/api';
 import { normalizeSearchText } from '../../utils/textSearch';
 
-function formatShortTime(isoString) {
+function formatShortTime(isoString, locale) {
   if (!isoString) return '';
   const dt = new Date(isoString);
   if (Number.isNaN(dt.getTime())) return '';
-  return dt.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+  return dt.toLocaleTimeString(locale === 'en' ? 'en-US' : 'es-VE', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
+  const { t, locale, resolveError } = useI18n();
   const idSucursal = activeSucursal?.id_sucursal ?? null;
   const isSucursalActive = Boolean(activeSucursal?.activo);
-  const establishmentName = farmacia?.nombre || user?.nombre || 'tu establecimiento';
+  const establishmentName = farmacia?.nombre || user?.nombre || t('common.yourEstablishment');
 
   // --- Conversaciones y mensajes ---
   const [reloadTick, setReloadTick] = useState(0);
@@ -99,13 +104,13 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
         setListState({
           key: listKey,
           conversations: [],
-          error: err?.message || 'No se pudieron cargar las conversaciones.',
+          error: resolveError(err, 'notifications.messages.loadConversationsFailed'),
         });
       }
     })();
 
     return () => controller.abort();
-  }, [listKey, idSucursal]);
+  }, [listKey, idSucursal, resolveError]);
 
   const isLoadingList = Boolean(listKey && listState.key !== listKey);
   const conversations = useMemo(
@@ -162,13 +167,13 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
         setThreadState({
           key: threadKey,
           messages: [],
-          error: err?.message || 'No se pudieron cargar los mensajes de esta conversación.',
+          error: resolveError(err, 'notifications.messages.loadThreadFailed'),
         });
       }
     })();
 
     return () => controller.abort();
-  }, [threadKey, activeConvId]);
+  }, [threadKey, activeConvId, resolveError]);
 
   const isLoadingThread = Boolean(threadKey && threadState.key !== threadKey);
   const activeMessages = threadKey && threadState.key === threadKey ? threadState.messages : [];
@@ -196,7 +201,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
         updateConversationInList(res.conversacion);
       }
     } catch (err) {
-      setChatActionError(err?.message || 'No se pudo actualizar el modo de atención.');
+      setChatActionError(resolveError(err, 'notifications.messages.updateModeFailed'));
     } finally {
       setIsUpdatingMode(false);
     }
@@ -233,7 +238,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
       }
     } catch (err) {
       if (activeConvIdRef.current === sentConvId) {
-        setChatActionError(err?.message || 'No se pudo enviar tu respuesta.');
+        setChatActionError(resolveError(err, 'notifications.messages.sendReplyFailed'));
       }
     } finally {
       setIsSendingReply(false);
@@ -258,7 +263,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
       setCopilotInput('');
     } catch (err) {
       setPendingProposal(null);
-      setCopilotError(err?.message || 'No se pudo generar la vista previa del cambio.');
+      setCopilotError(resolveError(err, 'notifications.messages.copilotPreviewFailed'));
     } finally {
       setIsPreviewLoading(false);
     }
@@ -282,7 +287,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
       ) {
         setPendingProposal(null);
       }
-      setCopilotError(err?.message || 'No se pudo confirmar el cambio en inventario.');
+      setCopilotError(resolveError(err, 'notifications.messages.copilotConfirmFailed'));
     } finally {
       setIsConfirmLoading(false);
     }
@@ -305,7 +310,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
       ) {
         setPendingProposal(null);
       }
-      setCopilotError(err?.message || 'No se pudo cancelar la propuesta.');
+      setCopilotError(resolveError(err, 'notifications.messages.copilotCancelFailed'));
     } finally {
       setIsConfirmLoading(false);
     }
@@ -317,10 +322,10 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
       <Flex justify="space-between" align="flex-start" wrap="wrap" gap={4} mb={5}>
         <Box>
           <Heading as="h1" size="lg" color="gray.900" fontWeight="700" mb={1}>
-            Mensajes y Asistente Virtual AVI
+            {t('messages.title')}
           </Heading>
           <Text fontSize="sm" color="gray.500">
-            Atiende pacientes en modo humano y gestiona tu inventario de {establishmentName} con confirmación explícita.
+            {t('messages.subtitle', { establishment: establishmentName })}
           </Text>
         </Box>
 
@@ -332,13 +337,13 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
             borderColor="gray.200"
             color="gray.700"
             onClick={() => {
-              setReloadTick((t) => t + 1);
-              setThreadReloadTick((t) => t + 1);
+              setReloadTick((tTick) => tTick + 1);
+              setThreadReloadTick((tTick) => tTick + 1);
             }}
             disabled={!idSucursal || !isSucursalActive}
           >
             <FiRefreshCw />
-            Actualizar
+            {t('common.refresh')}
           </Button>
           <HStack
             bg="brand.subtle"
@@ -351,7 +356,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
             gap={2}
           >
             <Box w="7px" h="7px" borderRadius="full" bg="brand.solid" />
-            <Text>{isSucursalActive ? 'AVI activo' : 'Sucursal cerrada'}</Text>
+            <Text>{isSucursalActive ? t('messages.aviActive') : t('messages.branchClosed')}</Text>
           </HStack>
         </HStack>
       </Flex>
@@ -368,8 +373,10 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
         >
           <Text fontSize="sm" fontWeight="600" color="status.warningFg">
             {!idSucursal
-              ? 'Tu cuenta aún no tiene una sucursal asociada.'
-              : `La sucursal ${activeSucursal.nombre_sucursal} está cerrada; ábrela para atender mensajes y usar el Copiloto AVI.`}
+              ? t('notifications.messages.noBranch')
+              : t('notifications.messages.branchClosed', {
+                  branch: activeSucursal.nombre_sucursal,
+                })}
           </Text>
         </Box>
       )}
@@ -418,7 +425,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
           <Box p={4} borderBottom="1px solid" borderColor="gray.100" flexShrink={0}>
             <Flex justify="space-between" align="center" mb={3}>
               <Text fontWeight="700" fontSize="sm" color="brand.solid">
-                Conversaciones
+                {t('messages.conversationsTitle')}
               </Text>
               <Badge
                 bg="brand.subtle"
@@ -441,8 +448,8 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
               }
             >
               <Input
-                aria-label="Buscar conversación por nombre, teléfono o mensaje"
-                placeholder="Buscar sin tildes..."
+                aria-label={t('messages.searchAria')}
+                placeholder={t('messages.searchPlaceholder')}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 size="sm"
@@ -459,15 +466,15 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
               <Flex py={8} justify="center" align="center" gap={2}>
                 <Spinner size="xs" color="brand.solid" />
                 <Text fontSize="xs" color="gray.500">
-                  Cargando...
+                  {t('notifications.common.loading')}
                 </Text>
               </Flex>
             ) : filteredConversations.length === 0 ? (
               <Box px={4} py={8} textAlign="center">
                 <Text fontSize="xs" color="gray.500">
                   {conversations.length === 0
-                    ? 'Aún no hay conversaciones registradas en esta sucursal.'
-                    : 'No se encontraron conversaciones con ese filtro.'}
+                    ? t('messages.emptyConversations')
+                    : t('messages.emptyFilteredConversations')}
                 </Text>
               </Box>
             ) : (
@@ -507,7 +514,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                         {conv.patient_name}
                       </Text>
                       <Text fontSize="11px" color="gray.400" flexShrink={0}>
-                        {formatShortTime(conv.last_message_at)}
+                        {formatShortTime(conv.last_message_at, locale)}
                       </Text>
                     </Flex>
 
@@ -529,7 +536,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                       fontWeight="600"
                     >
                       {isBot ? <FiCpu size={12} /> : <FiUserCheck size={12} />}
-                      <Text>{isBot ? 'Atendido por Bot AVI' : 'Modo Operador'}</Text>
+                      <Text>{isBot ? t('messages.handledByBot') : t('messages.operatorMode')}</Text>
                     </HStack>
                   </Box>
                 );
@@ -560,10 +567,10 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
               gap={2}
             >
               <Text fontWeight="700" fontSize="md" color="gray.800">
-                No hay conversaciones activas
+                {t('messages.noActiveConversationsTitle')}
               </Text>
               <Text fontSize="sm" color="gray.500" maxW="340px" lineHeight="tall">
-                Cuando tus pacientes escriban por WhatsApp a esta sucursal, sus conversaciones aparecerán aquí y podrás tomar el control humano en cualquier momento.
+                {t('messages.noActiveConversationsDescription')}
               </Text>
             </Flex>
           ) : (
@@ -590,7 +597,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                     fontWeight="600"
                     textTransform="none"
                   >
-                    {isAutoBot ? 'Bot automático' : 'Atención humana'}
+                    {isAutoBot ? t('messages.botAutoBadge') : t('messages.humanCareBadge')}
                   </Badge>
                 </Flex>
 
@@ -605,7 +612,9 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                   >
                     <Switch.HiddenInput />
                     <Switch.Label fontSize="xs" fontWeight="600" color="status.successFg">
-                      Modo Automático Bot AVI: {isAutoBot ? 'Activado' : 'Desactivado'}
+                      {t('messages.autoBotSwitchLabel', {
+                        state: isAutoBot ? t('messages.enabled') : t('messages.disabled'),
+                      })}
                     </Switch.Label>
                     <Switch.Control>
                       <Switch.Thumb />
@@ -628,7 +637,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                       disabled={isUpdatingMode}
                       onClick={() => handleSetMode('operator')}
                     >
-                      Intervenir manualmente
+                      {t('messages.takeOverButton')}
                     </Button>
                   )}
                 </Flex>
@@ -640,7 +649,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                   <Flex py={10} justify="center" align="center" gap={2}>
                     <Spinner size="sm" color="brand.solid" />
                     <Text fontSize="xs" color="gray.500">
-                      Cargando mensajes...
+                      {t('notifications.messages.loadingMessages')}
                     </Text>
                   </Flex>
                 ) : threadError ? (
@@ -651,7 +660,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                   </Box>
                 ) : activeMessages.length === 0 ? (
                   <Text fontSize="xs" color="gray.500" textAlign="center" py={8}>
-                    Aún no hay mensajes en esta conversación.
+                    {t('messages.emptyMessages')}
                   </Text>
                 ) : (
                   <VStack gap={3.5} align="stretch">
@@ -693,14 +702,16 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                               {isPatient
                                 ? activeConv.patient_name
                                 : isOperator
-                                  ? 'Operador humano'
-                                  : `AVI Bot · ${establishmentName}`}
+                                  ? t('messages.humanOperatorSender')
+                                  : t('messages.aviBotSender', {
+                                      establishment: establishmentName,
+                                    })}
                             </Text>
                             <Text fontSize="sm" color="gray.800" whiteSpace="pre-line" mb={1}>
                               {msg.body}
                             </Text>
                             <Text fontSize="11px" color="gray.400">
-                              {formatShortTime(msg.created_at)}
+                              {formatShortTime(msg.created_at, locale)}
                             </Text>
                           </Box>
                         </Flex>
@@ -727,14 +738,14 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                 <Box as="form" onSubmit={handleSendOperatorReply}>
                   <HStack gap={2}>
                     <Input
-                      aria-label="Responder al paciente como operador"
+                      aria-label={t('messages.replyAria')}
                       size="sm"
                       borderRadius="lg"
                       borderColor="gray.200"
                       placeholder={
                         isAutoBot
-                          ? 'Escribe para responder y tomar control humano...'
-                          : 'Escribe tu respuesta al paciente...'
+                          ? t('messages.replyPlaceholderBot')
+                          : t('messages.replyPlaceholderOperator')
                       }
                       value={operatorInput}
                       disabled={isSendingReply}
@@ -752,14 +763,12 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                       disabled={isSendingReply || !operatorInput.trim()}
                     >
                       <FiSend />
-                      Enviar
+                      {t('common.send')}
                     </Button>
                   </HStack>
                 </Box>
                 <Text fontSize="11px" color="gray.400" mt={1.5}>
-                  {isAutoBot
-                    ? 'Al enviar una respuesta, la conversación pasará automáticamente a modo Operador.'
-                    : 'Modo Operador activo: el bot no responderá automáticamente.'}
+                  {isAutoBot ? t('messages.replyHintBot') : t('messages.replyHintOperator')}
                 </Text>
               </Box>
             </>
@@ -782,11 +791,11 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
             <HStack gap={2} color="brand.solid" fontWeight="700" fontSize="md" mb={1}>
               <HiSparkles size={18} aria-hidden="true" />
               <Heading as="h2" fontSize="md" color="brand.solid">
-                Mi Copiloto AVI
+                {t('messages.copilotTitle')}
               </Heading>
             </HStack>
             <Text fontSize="xs" color="gray.600" mb={4}>
-              Asistente interno hacia Stock · requiere confirmación explícita antes de guardar.
+              {t('messages.copilotSubtitle')}
             </Text>
 
             <VStack gap={2} align="stretch" mb={4}>
@@ -805,10 +814,10 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                 fontSize="xs"
                 fontWeight="600"
                 onClick={() =>
-                  setCopilotInput('Marcar Acetaminofén 500mg como agotado')
+                  setCopilotInput(t('messages.quickMarkOutOfStockCommand'))
                 }
               >
-                Marcar producto como agotado
+                {t('messages.quickMarkOutOfStockLabel')}
               </Button>
 
               <Button
@@ -826,10 +835,10 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                 fontSize="xs"
                 fontWeight="600"
                 onClick={() =>
-                  setCopilotInput('Cambiar precio de Acetaminofén 500mg a 2.75')
+                  setCopilotInput(t('messages.quickChangePriceCommand'))
                 }
               >
-                Cambiar precio rápido
+                {t('messages.quickChangePriceLabel')}
               </Button>
 
               <Button
@@ -847,10 +856,10 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                 fontSize="xs"
                 fontWeight="600"
                 onClick={() =>
-                  setCopilotInput('Actualizar stock de Acetaminofén 500mg a 20')
+                  setCopilotInput(t('messages.quickUpdateStockCommand'))
                 }
               >
-                Actualizar cantidad de stock
+                {t('messages.quickUpdateStockLabel')}
               </Button>
             </VStack>
 
@@ -866,7 +875,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
               >
                 <HStack gap={1.5} color="status.dangerFg" fontWeight="700" fontSize="xs" mb={1}>
                   <FiAlertCircle size={14} />
-                  <Text>No se pudo completar la acción del Copiloto</Text>
+                  <Text>{t('notifications.messages.copilotErrorTitle')}</Text>
                 </HStack>
                 <Text fontSize="xs" color="status.dangerFgStrong">
                   {copilotError}
@@ -895,7 +904,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                     fontWeight="700"
                     textTransform="none"
                   >
-                    Vista Previa · Sin guardar aún
+                    {t('notifications.messages.copilotPreviewBadge')}
                   </Badge>
                 </Flex>
 
@@ -909,13 +918,13 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
 
                 <VStack align="stretch" gap={1} bg="white" p={2.5} borderRadius="lg" mb={3} fontSize="xs">
                   <Flex justify="space-between">
-                    <Text color="gray.500">Stock:</Text>
+                    <Text color="gray.500">{t('messages.stockLabel')}</Text>
                     <Text fontWeight="700" color="gray.800">
                       {pendingProposal.before_stock} → {pendingProposal.after_stock}
                     </Text>
                   </Flex>
                   <Flex justify="space-between">
-                    <Text color="gray.500">Precio:</Text>
+                    <Text color="gray.500">{t('messages.priceLabel')}</Text>
                     <Text fontWeight="700" color="gray.800">
                       ${pendingProposal.before_price.toFixed(2)} → $
                       {pendingProposal.after_price.toFixed(2)}
@@ -936,7 +945,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                     onClick={handleCopilotConfirm}
                   >
                     <FiCheck />
-                    Confirmar cambio
+                    {t('messages.confirmChangeButton')}
                   </Button>
                   <Button
                     type="button"
@@ -949,7 +958,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                     onClick={handleCopilotCancel}
                   >
                     <FiX />
-                    Cancelar
+                    {t('common.cancel')}
                   </Button>
                 </HStack>
               </Box>
@@ -967,7 +976,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
               >
                 <HStack gap={1.5} color="status.successAccent" fontWeight="700" fontSize="xs" mb={2}>
                   <FiCheck size={14} strokeWidth={2.5} />
-                  <Text>Cambio confirmado en inventario</Text>
+                  <Text>{t('notifications.messages.copilotConfirmedTitle')}</Text>
                 </HStack>
 
                 <Text fontSize="xs" fontWeight="700" color="gray.900" mb={1}>
@@ -976,13 +985,13 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                 </Text>
 
                 <Text fontSize="xs" color="gray.700" mb={1}>
-                  Stock: {confirmedProposal.before_stock} →{' '}
+                  {t('messages.stockLabel')} {confirmedProposal.before_stock} →{' '}
                   <Text as="span" fontWeight="700">
                     {confirmedProposal.after_stock}
                   </Text>
                 </Text>
                 <Text fontSize="xs" color="gray.700">
-                  Precio: ${confirmedProposal.before_price.toFixed(2)} →{' '}
+                  {t('messages.priceLabel')} ${confirmedProposal.before_price.toFixed(2)} →{' '}
                   <Text as="span" fontWeight="700">
                     ${confirmedProposal.after_price.toFixed(2)}
                   </Text>
@@ -999,7 +1008,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                 endElement={
                   <IconButton
                     type="submit"
-                    aria-label="Generar vista previa de instrucción"
+                    aria-label={t('messages.generatePreviewAria')}
                     variant="ghost"
                     size="xs"
                     color="brand.solid"
@@ -1011,9 +1020,9 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
                 }
               >
                 <Input
-                  aria-label="Instrucción interna para el Copiloto AVI"
+                  aria-label={t('messages.copilotInputAria')}
                   bg="white"
-                  placeholder="Ej. Cambiar precio de Acetaminofén a 2.75"
+                  placeholder={t('messages.copilotInputPlaceholder')}
                   value={copilotInput}
                   disabled={!idSucursal || !isSucursalActive || isPreviewLoading}
                   maxLength={300}
@@ -1027,7 +1036,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
             </Box>
 
             <Text fontSize="11px" color="gray.500" mt={2}>
-              Solo genera vista previa; el stock nunca cambia sin tu confirmación.
+              {t('messages.copilotFooterNote')}
             </Text>
           </Box>
         </Flex>

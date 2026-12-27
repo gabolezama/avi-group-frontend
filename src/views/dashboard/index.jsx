@@ -21,25 +21,27 @@ import {
 } from 'react-icons/fi';
 import { NavLink, Outlet, useNavigate } from 'react-router';
 import { useAuth } from '../../context/authContext';
+import { useI18n } from '../../i18n/i18nContext';
 import { farmaciaApi } from '../../services/api';
 
 const NAV_ITEMS = [
-  { label: 'Mi Panel Principal', path: '/main', icon: FiGrid },
-  { label: 'Cargar Inventario', path: '/load-stock', icon: FiUpload },
-  { label: 'Mi Stock', path: '/stock', icon: FiBox },
-  { label: 'Mensajes y Bot AVI', path: '/messages', icon: FiMessageSquare },
-  { label: 'Perfil y Horarios', path: '/profile', icon: FiClock },
+  { labelKey: 'dashboard.nav.main', path: '/main', icon: FiGrid },
+  { labelKey: 'dashboard.nav.loadStock', path: '/load-stock', icon: FiUpload },
+  { labelKey: 'dashboard.nav.stock', path: '/stock', icon: FiBox },
+  { labelKey: 'dashboard.nav.messages', path: '/messages', icon: FiMessageSquare },
+  { labelKey: 'dashboard.nav.profile', path: '/profile', icon: FiClock },
 ];
 
-const ROLE_LABELS = {
-  PHARMACY_ADMIN: 'Administrador de farmacia',
-  ADMIN: 'Administrador',
-  DOCTOR: 'Médico',
-  PATIENT: 'Paciente',
+const ROLE_LABEL_KEYS = {
+  PHARMACY_ADMIN: 'dashboard.roles.PHARMACY_ADMIN',
+  ADMIN: 'dashboard.roles.ADMIN',
+  DOCTOR: 'dashboard.roles.DOCTOR',
+  PATIENT: 'dashboard.roles.PATIENT',
 };
 
 export const DashboardLayout = () => {
   const navigate = useNavigate();
+  const { t, locale, setLocale, supportedLocales, resolveError } = useI18n();
   const {
     user,
     farmacia,
@@ -54,8 +56,9 @@ export const DashboardLayout = () => {
   const [toggleError, setToggleError] = useState('');
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
-  const establishmentName = farmacia?.nombre || user?.nombre || 'Mi establecimiento';
-  const roleLabel = ROLE_LABELS[user?.role] || user?.role || 'Usuario';
+  const establishmentName = farmacia?.nombre || user?.nombre || t('common.myEstablishment');
+  const roleKey = ROLE_LABEL_KEYS[user?.role];
+  const roleLabel = roleKey ? t(roleKey) : user?.role || t('dashboard.roles.fallback');
   const isStoreOpen = Boolean(activeSucursal?.activo);
 
   const breadcrumb = activeSucursal
@@ -74,7 +77,7 @@ export const DashboardLayout = () => {
         updateSucursalInState(res.sucursal);
       }
     } catch (err) {
-      setToggleError(err?.message || 'No se pudo actualizar el estado de la sucursal.');
+      setToggleError(resolveError(err, 'notifications.dashboard.toggleBranchFailed'));
     } finally {
       setIsTogglingStore(false);
     }
@@ -113,7 +116,7 @@ export const DashboardLayout = () => {
               <FiPlus strokeWidth={3.5} />
             </Icon>
             <Text fontSize="2xl" fontWeight="800" color="gray.900" letterSpacing="tight">
-              AVI
+              {t('common.brandName')}
             </Text>
           </HStack>
 
@@ -123,14 +126,14 @@ export const DashboardLayout = () => {
               {establishmentName}
             </Text>
             <Text fontSize="xs" color="gray.500">
-              {activeSucursal?.nombre_sucursal || 'Portal del establecimiento'}
+              {activeSucursal?.nombre_sucursal || t('dashboard.portalSubtitle')}
             </Text>
 
             {sucursales.length > 1 && (
               <Box mt={2.5}>
                 <Box
                   as="select"
-                  aria-label="Seleccionar sucursal"
+                  aria-label={t('dashboard.selectBranchAria')}
                   w="100%"
                   px={2.5}
                   py={1.5}
@@ -154,7 +157,7 @@ export const DashboardLayout = () => {
           </Box>
 
           {/* Navegación */}
-          <VStack as="nav" aria-label="Navegación principal" gap={1} align="stretch">
+          <VStack as="nav" aria-label={t('dashboard.mainNavAria')} gap={1} align="stretch">
             {NAV_ITEMS.map((item) => {
               const ItemIcon = item.icon;
               return (
@@ -177,7 +180,7 @@ export const DashboardLayout = () => {
                       <Icon boxSize={4}>
                         <ItemIcon />
                       </Icon>
-                      <Text fontSize="sm">{item.label}</Text>
+                      <Text fontSize="sm">{t(item.labelKey)}</Text>
                     </HStack>
                   )}
                 </NavLink>
@@ -190,10 +193,10 @@ export const DashboardLayout = () => {
         <Box>
           <Box bg="app.canvas" p={3.5} borderRadius="xl" mb={4}>
             <Text fontSize="xs" fontWeight="700" color="brand.solid" mb={1}>
-              Tu espacio privado
+              {t('dashboard.privateSpaceTitle')}
             </Text>
             <Text fontSize="xs" color="gray.500" lineHeight="short">
-              Solo tus productos, tus pacientes y tu equipo.
+              {t('dashboard.privateSpaceDescription')}
             </Text>
           </Box>
           <Separator mb={3} />
@@ -203,6 +206,29 @@ export const DashboardLayout = () => {
           <Text fontSize="xs" color="gray.400" px={1} mb={3}>
             {roleLabel}
           </Text>
+          <Box mb={2.5}>
+            <Box
+              as="select"
+              aria-label={t('common.languageLabel')}
+              w="100%"
+              px={2.5}
+              py={1.5}
+              fontSize="xs"
+              bg="app.canvas"
+              border="1px solid"
+              borderColor="gray.200"
+              borderRadius="md"
+              color="gray.700"
+              value={locale}
+              onChange={(e) => setLocale(e.target.value)}
+            >
+              {supportedLocales.map((code) => (
+                <option key={code} value={code}>
+                  {t(`common.languages.${code}`)}
+                </option>
+              ))}
+            </Box>
+          </Box>
           <Button
             size="xs"
             variant="outline"
@@ -215,7 +241,7 @@ export const DashboardLayout = () => {
             disabled={isLoggingOut}
           >
             <FiLogOut />
-            Cerrar sesión
+            {t('dashboard.logout')}
           </Button>
         </Box>
       </Flex>
@@ -246,7 +272,9 @@ export const DashboardLayout = () => {
             >
               <Switch.HiddenInput />
               <Switch.Label fontSize="sm" fontWeight="600" color="white">
-                Mi Local: {isStoreOpen ? 'Abierto' : 'Cerrado'}
+                {t('dashboard.myStoreStatus', {
+                  status: isStoreOpen ? t('dashboard.storeOpen') : t('dashboard.storeClosed'),
+                })}
               </Switch.Label>
               <Switch.Control bg="whiteAlpha.500" _checked={{ bg: 'white' }}>
                 <Switch.Thumb bg="brand.accent" />
