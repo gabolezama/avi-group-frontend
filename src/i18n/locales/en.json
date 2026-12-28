@@ -343,6 +343,7 @@
       "WEBHOOK_NOT_CONFIGURED": "Webhook authentication is not configured.",
       "INVALID_WEBHOOK_SIGNATURE": "Invalid webhook signature.",
       "SLOT_CONFLICT": "The requested time slot overlaps with another booked appointment.",
+      "INVENTORY_CHANGED": "Inventory changed while the proposal was being processed. Please generate a new preview.",
       "VALIDATION_ERROR": "Some entered values are not valid.",
       "UNKNOWN_ERROR": "An unexpected error occurred. Please try again."
     },

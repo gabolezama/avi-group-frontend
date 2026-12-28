@@ -155,4 +155,29 @@ describe('api.js — prevención de resurrección de sesión tras logout y rotac
     assert.equal(secondResult.ok, 'second');
     assert.equal(refreshCount, 1, 'No debe disparar una segunda rotación de refresh token');
   });
+
+  it('un 429 o 5xx transitorio en /api/auth/refresh NO borra el token ni dispara onSessionExpired', async () => {
+    setAccessToken('still-present-token');
+
+    globalThis.fetch = async (url) => {
+      if (url.endsWith('/api/farmacias/perfil')) {
+        return jsonResponse(401, { success: false, error: 'Token expirado', code: 'TOKEN_EXPIRED' });
+      }
+      if (url.endsWith('/api/auth/refresh')) {
+        return jsonResponse(429, { success: false, error: 'Rate limited', code: 'RATE_LIMIT_EXCEEDED' });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    let expiredCalled = false;
+    setAuthCallbacks({
+      onExpired: () => {
+        expiredCalled = true;
+      },
+    });
+
+    await assert.rejects(apiRequest('/api/farmacias/perfil'), (err) => err.status === 401);
+    assert.equal(expiredCalled, false, 'Un 429 transitorio no debe cerrar sesión');
+    assert.equal(getAccessToken(), 'still-present-token', 'El token no debe limpiarse por 429');
+  });
 });

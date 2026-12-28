@@ -343,6 +343,7 @@
       "WEBHOOK_NOT_CONFIGURED": "Autenticación de webhook no configurada.",
       "INVALID_WEBHOOK_SIGNATURE": "Firma de webhook inválida.",
       "SLOT_CONFLICT": "El horario solicitado se solapa con otra cita ya reservada.",
+      "INVENTORY_CHANGED": "El inventario cambió mientras se procesaba la propuesta. Genera una nueva vista previa.",
       "VALIDATION_ERROR": "Algunos datos ingresados no son válidos.",
       "UNKNOWN_ERROR": "Ocurrió un error inesperado. Intenta nuevamente."
     },

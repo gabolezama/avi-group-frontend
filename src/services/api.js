@@ -6,6 +6,7 @@ let accessToken = null;
 let sessionEpoch = 0;
 let tokenEpoch = 0;
 let refreshInFlight = null;
+let lastRefreshWasTransientError = false;
 let onSessionExpired = null;
 let onTokenRefreshed = null;
 
@@ -75,10 +76,17 @@ export async function refreshSessionSingleFlight() {
       }
 
       if (!response.ok || !payload?.accessToken) {
-        accessToken = null;
+        // Solo invalidar sesión ante rechazo real de auth (401/403), nunca ante 429 o 5xx transitorios
+        if (response.status === 401 || response.status === 403) {
+          lastRefreshWasTransientError = false;
+          accessToken = null;
+        } else {
+          lastRefreshWasTransientError = true;
+        }
         return null;
       }
 
+      lastRefreshWasTransientError = false;
       tokenEpoch += 1;
       accessToken =
         typeof payload.accessToken === 'string' && payload.accessToken.trim()
@@ -89,6 +97,7 @@ export async function refreshSessionSingleFlight() {
       }
       return payload;
     } catch (refreshErr) {
+      lastRefreshWasTransientError = true;
       console.warn(
         '[API] Error de red o fallo inesperado al refrescar sesión:',
         refreshErr?.message || refreshErr
@@ -159,7 +168,7 @@ export async function apiRequest(
         if (refreshed?.accessToken && sessionAtRequestStart === sessionEpoch) {
           return apiRequest(path, { method, body, headers, signal, skipAuthRefresh }, true);
         }
-        if (sessionAtRequestStart === sessionEpoch) {
+        if (sessionAtRequestStart === sessionEpoch && !lastRefreshWasTransientError) {
           clearAccessToken();
           if (onSessionExpired) {
             onSessionExpired();
