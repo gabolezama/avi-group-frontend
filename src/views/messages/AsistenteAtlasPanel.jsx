@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link as RouterLink } from 'react-router';
 import {
   Badge,
   Box,
@@ -8,6 +9,7 @@ import {
   IconButton,
   Input,
   InputGroup,
+  Link,
   Spinner,
   Text,
   VStack,
@@ -22,6 +24,101 @@ import {
 } from 'react-icons/fi';
 import { useI18n } from '../../i18n/i18nContext';
 import { mensajesApi } from '../../services/api';
+
+const PORTAL_ROUTES = new Set(['/main', '/stock', '/load-stock', '/messages', '/profile']);
+const INLINE_MD_TOKEN_REGEX = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\))/g;
+
+function renderInlineMarkdown(line, keyPrefix) {
+  const parts = String(line || '').split(INLINE_MD_TOKEN_REGEX);
+  return parts.map((part, idx) => {
+    const key = `${keyPrefix}-${idx}`;
+    if (!part) return null;
+
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <Text as="strong" key={key} fontWeight="700">
+          {part.slice(2, -2)}
+        </Text>
+      );
+    }
+
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <Text
+          as="span"
+          key={key}
+          fontWeight="600"
+          bg="blackAlpha.50"
+          px={1}
+          py={0.25}
+          borderRadius="sm"
+        >
+          {part.slice(1, -1)}
+        </Text>
+      );
+    }
+
+    const linkMatch = part.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
+    if (linkMatch) {
+      const [, label, href] = linkMatch;
+      const basePath = href.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+      if (PORTAL_ROUTES.has(basePath)) {
+        return (
+          <Link
+            as={RouterLink}
+            to={href}
+            key={key}
+            color="brand.solid"
+            fontWeight="600"
+            textDecoration="underline"
+          >
+            {label}
+          </Link>
+        );
+      }
+      return <Text as="span" key={key}>{label}</Text>;
+    }
+
+    return <Text as="span" key={key}>{part}</Text>;
+  });
+}
+
+function FormattedMarkdown({ text }) {
+  const blocks = String(text || '').split(/\n{2,}/);
+  return (
+    <VStack align="stretch" gap={2}>
+      {blocks.map((block, bIdx) => {
+        const lines = block.split('\n').filter((l) => l.trim().length > 0);
+        if (lines.length === 0) return null;
+        return (
+          <VStack key={`b-${bIdx}`} align="stretch" gap={1}>
+            {lines.map((rawLine, lIdx) => {
+              const trimmed = rawLine.trim();
+              const bulletMatch = trimmed.match(/^[-*]\s+(.+)$/);
+              if (bulletMatch) {
+                return (
+                  <HStack key={`l-${bIdx}-${lIdx}`} align="flex-start" gap={1.5} pl={1}>
+                    <Text as="span" color="brand.solid" fontWeight="700" lineHeight="1.5">
+                      •
+                    </Text>
+                    <Text flex="1" lineHeight="1.5">
+                      {renderInlineMarkdown(bulletMatch[1], `${bIdx}-${lIdx}`)}
+                    </Text>
+                  </HStack>
+                );
+              }
+              return (
+                <Text key={`l-${bIdx}-${lIdx}`} lineHeight="1.5">
+                  {renderInlineMarkdown(trimmed, `${bIdx}-${lIdx}`)}
+                </Text>
+              );
+            })}
+          </VStack>
+        );
+      })}
+    </VStack>
+  );
+}
 
 function resolveUnavailableReason(motivo, t) {
   switch (motivo) {
@@ -402,9 +499,9 @@ export default function AsistenteAtlasPanel({ idSucursal, isSucursalActive }) {
                     <Text fontSize="xs" fontWeight="700" color="brand.solid" mb={0.5}>
                       {sec.titulo}
                     </Text>
-                    <Text fontSize="xs" color="gray.700" whiteSpace="pre-line">
-                      {sec.contenido}
-                    </Text>
+                    <Box fontSize="xs" color="gray.700">
+                      <FormattedMarkdown text={sec.contenido} />
+                    </Box>
                   </Box>
                 ))}
               </VStack>
@@ -497,9 +594,15 @@ export default function AsistenteAtlasPanel({ idSucursal, isSucursalActive }) {
                     p={3}
                     fontSize="xs"
                   >
-                    <Text whiteSpace="pre-wrap">
-                      {msg.content || (isStreaming ? '...' : '')}
-                    </Text>
+                    {msg.role === 'assistant' ? (
+                      msg.content ? (
+                        <FormattedMarkdown text={msg.content} />
+                      ) : (
+                        <Text>{isStreaming ? '...' : ''}</Text>
+                      )
+                    ) : (
+                      <Text whiteSpace="pre-wrap">{msg.content}</Text>
+                    )}
                     {Array.isArray(msg.fuentes) && msg.fuentes.length > 0 && (
                       <HStack gap={1} mt={2} flexWrap="wrap">
                         {msg.fuentes.map((f) => (
