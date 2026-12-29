@@ -32,6 +32,7 @@ import { useAuth } from '../../context/authContext';
 import { useI18n } from '../../i18n/i18nContext';
 import { mensajesApi } from '../../services/api';
 import { normalizeSearchText } from '../../utils/textSearch';
+import AsistenteAtlasPanel from './AsistenteAtlasPanel';
 
 function formatShortTime(isoString, locale) {
   if (!isoString) return '';
@@ -74,7 +75,8 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
   const [isSendingReply, setIsSendingReply] = useState(false);
   const [chatActionError, setChatActionError] = useState('');
 
-  // --- Copiloto AVI (Preview -> Confirm obligatorio) ---
+  // --- Copiloto AVI (Preview -> Confirm obligatorio) + pestaña conviviente Guía IA (Atlas) ---
+  const [rightPanelTab, setRightPanelTab] = useState('copilot'); // 'copilot' | 'assistant'
   const [copilotInput, setCopilotInput] = useState('');
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [isConfirmLoading, setIsConfirmLoading] = useState(false);
@@ -775,7 +777,7 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
           )}
         </Flex>
 
-        {/* COLUMNA 3: MI COPILOTO AVI (Preview -> Confirm obligatorio, aislado de pacientes) */}
+        {/* COLUMNA 3: MI COPILOTO AVI + GUÍA IA ATLAS (conviven; Atlas en modo solo lectura) */}
         <Flex
           bg="brand.surface"
           borderRadius="xl"
@@ -787,16 +789,52 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
           overflow="hidden"
           minH="420px"
         >
-          <Box flex="1" overflowY="auto" pr={0.5}>
-            <HStack gap={2} color="brand.solid" fontWeight="700" fontSize="md" mb={1}>
+          <Box flexShrink={0} mb={3}>
+            <HStack gap={2} color="brand.solid" fontWeight="700" fontSize="md" mb={2}>
               <HiSparkles size={18} aria-hidden="true" />
               <Heading as="h2" fontSize="md" color="brand.solid">
-                {t('messages.copilotTitle')}
+                {rightPanelTab === 'copilot'
+                  ? t('messages.copilotTitle')
+                  : t('messages.assistantTitle')}
               </Heading>
             </HStack>
-            <Text fontSize="xs" color="gray.600" mb={4}>
-              {t('messages.copilotSubtitle')}
-            </Text>
+
+            <HStack gap={1.5} bg="white" p={1} borderRadius="lg" border="1px solid" borderColor="brand.borderStrong">
+              <Button
+                type="button"
+                size="xs"
+                flex="1"
+                borderRadius="md"
+                bg={rightPanelTab === 'copilot' ? 'brand.solid' : 'transparent'}
+                color={rightPanelTab === 'copilot' ? 'white' : 'brand.solid'}
+                _hover={{ bg: rightPanelTab === 'copilot' ? 'brand.solidHover' : 'brand.subtle' }}
+                onClick={() => setRightPanelTab('copilot')}
+              >
+                {t('messages.panelTabCopilot')}
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                flex="1"
+                borderRadius="md"
+                bg={rightPanelTab === 'assistant' ? 'brand.solid' : 'transparent'}
+                color={rightPanelTab === 'assistant' ? 'white' : 'brand.solid'}
+                _hover={{ bg: rightPanelTab === 'assistant' ? 'brand.solidHover' : 'brand.subtle' }}
+                onClick={() => setRightPanelTab('assistant')}
+              >
+                {t('messages.panelTabAssistant')}
+              </Button>
+            </HStack>
+          </Box>
+
+          {rightPanelTab === 'assistant' ? (
+            <AsistenteAtlasPanel idSucursal={idSucursal} isSucursalActive={isSucursalActive} />
+          ) : (
+            <>
+              <Box flex="1" overflowY="auto" pr={0.5}>
+                <Text fontSize="xs" color="gray.600" mb={4}>
+                  {t('messages.copilotSubtitle')}
+                </Text>
 
             <VStack gap={2} align="stretch" mb={4}>
               <Button
@@ -1039,6 +1077,8 @@ function MessagesBranchPanel({ farmacia, user, activeSucursal }) {
               {t('messages.copilotFooterNote')}
             </Text>
           </Box>
+            </>
+          )}
         </Flex>
       </Grid>
     </Box>

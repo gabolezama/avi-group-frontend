@@ -2,6 +2,7 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   apiRequest,
+  apiStreamSse,
   clearAccessToken,
   getAccessToken,
   setAccessToken,
@@ -179,5 +180,47 @@ describe('api.js — prevención de resurrección de sesión tras logout y rotac
     await assert.rejects(apiRequest('/api/farmacias/perfil'), (err) => err.status === 401);
     assert.equal(expiredCalled, false, 'Un 429 transitorio no debe cerrar sesión');
     assert.equal(getAccessToken(), 'still-present-token', 'El token no debe limpiarse por 429');
+  });
+
+  it('apiStreamSse refresca token tras 401 y parsea eventos SSE (meta, delta, done) con Authorization Bearer', async () => {
+    setAccessToken('expired-token-sse');
+    let chatCalls = 0;
+
+    globalThis.fetch = async (url, init) => {
+      if (url.endsWith('/api/auth/refresh')) {
+        return jsonResponse(200, { accessToken: 'fresh-token-sse' });
+      }
+      if (url.endsWith('/api/mensajes/asistente/chat')) {
+        chatCalls += 1;
+        if (chatCalls === 1) {
+          assert.equal(init.headers.Authorization, 'Bearer expired-token-sse');
+          return jsonResponse(401, { success: false, code: 'TOKEN_EXPIRED' });
+        }
+        assert.equal(init.headers.Authorization, 'Bearer fresh-token-sse');
+        const ssePayload = [
+          'event: meta\ndata: {"modo":"SOLO_LECTURA"}\n\n',
+          'event: delta\ndata: {"texto":"Hola "}\n\n',
+          'event: done\ndata: {"respuesta":"Hola AVI","fuentes":[]}\n\n',
+        ].join('');
+        return new Response(ssePayload, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const recibidos = [];
+    await apiStreamSse('/api/mensajes/asistente/chat', {
+      body: { pregunta: '¿Cómo funciona el Atlas?' },
+      onEvent: (evt) => recibidos.push(evt),
+    });
+
+    assert.equal(chatCalls, 2);
+    assert.deepEqual(
+      recibidos.map((e) => e.event),
+      ['meta', 'delta', 'done']
+    );
+    assert.equal(recibidos[2].data.respuesta, 'Hola AVI');
   });
 });
