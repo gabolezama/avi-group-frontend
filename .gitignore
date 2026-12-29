@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+src/**/__tests__/
 *.local
 .env
 .env.*

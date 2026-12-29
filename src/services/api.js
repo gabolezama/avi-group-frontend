@@ -200,6 +200,143 @@ export async function apiRequest(
   return payload;
 }
 
+export async function apiStreamSse(
+  path,
+  { body, headers = {}, signal, onEvent = () => {} } = {},
+  hasRetried = false
+) {
+  const sessionAtRequestStart = sessionEpoch;
+  const tokenAtRequestStart = tokenEpoch;
+  const requestHeaders = {
+    Accept: 'text/event-stream',
+    ...headers,
+  };
+  if (!requestHeaders['Accept-Language'] && !requestHeaders['accept-language']) {
+    requestHeaders['Accept-Language'] = getActiveLocale();
+  }
+  if (accessToken && !requestHeaders.Authorization) {
+    requestHeaders.Authorization = `Bearer ${accessToken}`;
+  }
+
+  let requestBody = body;
+  if (body !== undefined && typeof body !== 'string') {
+    requestHeaders['Content-Type'] = 'application/json';
+    requestBody = JSON.stringify(body);
+  }
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method: 'POST',
+      headers: requestHeaders,
+      body: requestBody,
+      credentials: 'include',
+      signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw new ApiError(t('errors.api.NETWORK_ERROR'), {
+      status: 0,
+      code: 'NETWORK_ERROR',
+    });
+  }
+
+  if (response.status === 401 && !NO_REFRESH_PATHS.has(path)) {
+    if (!hasRetried) {
+      if (sessionAtRequestStart !== sessionEpoch) {
+        // Sesión cambió mientras el request estaba en vuelo
+      } else if (tokenAtRequestStart !== tokenEpoch && accessToken) {
+        return apiStreamSse(path, { body, headers, signal, onEvent }, true);
+      } else {
+        const refreshed = await refreshSessionSingleFlight();
+        if (refreshed?.accessToken && sessionAtRequestStart === sessionEpoch) {
+          return apiStreamSse(path, { body, headers, signal, onEvent }, true);
+        }
+        if (sessionAtRequestStart === sessionEpoch && !lastRefreshWasTransientError) {
+          clearAccessToken();
+          if (onSessionExpired) onSessionExpired();
+        }
+      }
+    } else if (sessionAtRequestStart === sessionEpoch && tokenAtRequestStart === tokenEpoch) {
+      clearAccessToken();
+      if (onSessionExpired) onSessionExpired();
+    }
+  }
+
+  if (!response.ok) {
+    const payload = await parseJsonSafe(response);
+    throw new ApiError(
+      payload?.error ||
+        payload?.message ||
+        t('errors.api.HTTP_ERROR', { status: response.status }),
+      {
+        status: response.status,
+        code: payload?.code || 'HTTP_ERROR',
+        payload,
+      }
+    );
+  }
+
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    throw new ApiError(t('errors.api.ASSISTANT_CHAT_ERROR'), {
+      status: response.status,
+      code: 'ASSISTANT_CHAT_ERROR',
+    });
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const dispatchBlock = (block) => {
+    const trimmed = block.trim();
+    if (!trimmed || trimmed.startsWith(':')) return;
+    let eventName = 'message';
+    const dataLines = [];
+    for (const line of trimmed.split(/\r?\n/)) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    const rawData = dataLines.join('\n');
+    let parsedData = rawData;
+    try {
+      parsedData = JSON.parse(rawData);
+    } catch {
+      // Mantener texto si no es JSON
+    }
+    onEvent({ event: eventName, data: parsedData });
+  };
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+      }
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        dispatchBlock(block);
+      }
+    }
+    if (buffer.trim()) {
+      dispatchBlock(buffer);
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // Stream ya cerrado
+    }
+  }
+}
+
 export const authApi = {
   login: (credentials) =>
     apiRequest('/api/auth/login', {
@@ -306,5 +443,21 @@ export const mensajesApi = {
     apiRequest('/api/mensajes/copiloto/cancel', {
       method: 'POST',
       body: { id_propuesta },
+    }),
+  getAsistenteEstado: ({ signal } = {}) =>
+    apiRequest('/api/mensajes/asistente/estado', { signal }),
+  listAtlasDocumentos: ({ signal } = {}) =>
+    apiRequest('/api/mensajes/asistente/atlas', { signal }),
+  getAtlasDocumento: (id, { signal } = {}) =>
+    apiRequest(`/api/mensajes/asistente/atlas/${encodeURIComponent(id)}`, { signal }),
+  streamAsistenteChat: ({ pregunta, historial = [], id_sucursal }, { signal, onEvent } = {}) =>
+    apiStreamSse('/api/mensajes/asistente/chat', {
+      body: {
+        pregunta,
+        historial,
+        ...(id_sucursal !== undefined && id_sucursal !== null ? { id_sucursal } : {}),
+      },
+      signal,
+      onEvent,
     }),
 };
