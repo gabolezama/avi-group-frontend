@@ -1,0 +1,94 @@
+# Configuración de referencia de Nginx para producción (mismo origen: SPA + proxy a avi-backend)
+# Reemplazar "portal.ejemplo.com", las rutas de certificados TLS y la ruta "root" según el entorno.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name portal.ejemplo.com;
+
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name portal.ejemplo.com;
+
+    server_tokens off;
+
+    ssl_certificate     /etc/letsencrypt/live/portal.ejemplo.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/portal.ejemplo.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+
+    root /var/www/avi-group-frontend/dist;
+    index index.html;
+
+    # Nota sobre Nginx: evitar "add_header" dentro de bloques "location" hijos porque anula la herencia
+    # de todos los headers definidos a nivel de "server". Para caché se utiliza "expires".
+
+    # Política de seguridad HTTP
+    # - style-src incluye 'unsafe-inline' por la inyección de estilos en runtime de Chakra UI v3 / Emotion en SPA estática.
+    # - connect-src usa 'self' bajo mismo origen; si VITE_API_BASE_URL apunta a otro dominio, añadir ese origen explícito (nunca *).
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+
+    # Bloquear acceso a archivos ocultos (.env, .git, etc.)
+    location ~ /\. {
+        deny all;
+        return 404;
+    }
+
+    # Proxy hacia avi-backend (nunca debe resolver a index.html)
+    location ^~ /api/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        client_max_body_size 3m;
+
+        # Evitar duplicar headers que ya inyecta helmet() en avi-backend
+        proxy_hide_header Content-Security-Policy;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header Referrer-Policy;
+        proxy_hide_header Strict-Transport-Security;
+    }
+
+    location = /health {
+        proxy_pass http://127.0.0.1:3000/health;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_hide_header Content-Security-Policy;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header Referrer-Policy;
+        proxy_hide_header Strict-Transport-Security;
+    }
+
+    # Bundles con hash de contenido generados por Vite (caché largo sin anular add_header)
+    location ^~ /assets/ {
+        expires 1y;
+        try_files $uri =404;
+    }
+
+    # Punto de entrada SPA sin caché prolongado para propagar nuevos despliegues
+    location = /index.html {
+        expires -1;
+    }
+
+    # Rewrite SPA para React Router (BrowserRouter)
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
